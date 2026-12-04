@@ -1,0 +1,43 @@
+name: docs
+
+# Checks the docs of each pull request with the script that the contributors run locally: links, the files of each
+# module, the module diagram and every Mermaid block. The script names each check in its header.
+# Policy: the section "Documentation freshness" of docs/project/engineering-practices.md.
+# No path filter: a pull request that deletes a code file can break a link of a doc that it does not touch.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Renovate updates this version (.github/renovate.jsonc).
+  MERMAID_CLI_VERSION: 12.2.0
+
+jobs:
+  check-docs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The wording warnings cover only the sentences that differ from the merge base with origin/develop.
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+
+      # check_docs.py starts the Chrome of the runner image, so Puppeteer downloads none.
+      - name: Install mmdc
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: "true"
+        run: npm install --global --no-audit --no-fund "@mermaid-js/mermaid-cli@$MERMAID_CLI_VERSION"
+
+      # Warnings do not fail the job. --strict fails it when a Mermaid block could not be checked.
+      - name: Check the docs
+        run: python3 .agents/skills/write-docs/check_docs.py --strict

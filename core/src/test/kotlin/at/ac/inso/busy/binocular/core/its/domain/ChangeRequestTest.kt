@@ -1,0 +1,76 @@
+package at.ac.inso.busy.binocular.core.its.domain
+
+import at.ac.inso.busy.binocular.core.accounts.domain.Account
+import at.ac.inso.busy.binocular.core.project.domain.Iid
+import at.ac.inso.busy.binocular.core.project.domain.ProjectId
+import at.ac.inso.busy.binocular.core.project.domain.Provider
+import at.ac.inso.busy.binocular.core.project.domain.ProviderInstance
+import at.ac.inso.busy.binocular.core.project.domain.SourceId
+import at.ac.inso.busy.binocular.core.recording.domain.EntityKind
+import at.ac.inso.busy.binocular.core.vcs.domain.Commit
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNotEquals
+
+class ChangeRequestTest {
+    @Test
+    fun `a change request key holds its source and number and has the kind change request`() {
+        val sourceId = SourceId("gitlab-its")
+        val key = ChangeRequest.Key(sourceId, "!214")
+        assertEquals(sourceId, key.sourceId)
+        assertEquals("!214", key.number)
+        assertEquals(EntityKind.CHANGE_REQUEST, key.kind)
+    }
+
+    @Test
+    fun `a blank number is rejected`() {
+        assertFailsWith<IllegalArgumentException> { ChangeRequest.Key(SourceId("gitlab-its"), " ") }
+        assertFailsWith<IllegalArgumentException> { ChangeRequest.Key(SourceId("gitlab-its"), "") }
+    }
+
+    @Test
+    fun `a number that is not blank is accepted`() {
+        assertEquals("215", ChangeRequest.Key(SourceId("github-its"), "215").number)
+    }
+
+    @Test
+    fun `two change request keys of the same number from two sources are unequal`() {
+        assertNotEquals(
+            ChangeRequest.Key(SourceId("gitlab-its"), "!214"),
+            ChangeRequest.Key(SourceId("github-its"), "!214"),
+        )
+    }
+
+    @Test
+    fun `two change request keys of one source and number are equal`() {
+        assertEquals(ChangeRequest.Key(SourceId("gitlab-its"), "!214"), ChangeRequest.Key(SourceId("gitlab-its"), "!214"))
+    }
+
+    @Test
+    fun `a change request holds its iid, its key, its values and its links`() {
+        val project = ProjectId("P")
+        val source = SourceId("gitlab-its")
+        val bob = Account.Key(ProviderInstance(Provider.GITLAB, "gitlab.example.org"), "42")
+        val request =
+            ChangeRequest(
+                project = project,
+                key = ChangeRequest.Key(source, "!214"),
+                title = "Fix the login",
+                body = "Closes #12",
+                state = "opened",
+                present = true,
+                hasConflicts = true,
+                conflictingFiles = setOf("src/Main.kt"),
+                author = bob,
+                assignees = emptySet(),
+                labels = emptySet(),
+                commits = setOf(Commit.Key("abc123")),
+                closes = setOf(Issue.Key(source, "#12")),
+            )
+        assertEquals(Iid.of(project), request.iid.project)
+        assertEquals(setOf("src/Main.kt"), request.conflictingFiles)
+        assertEquals(setOf(Commit.Key("abc123")), request.commits)
+        assertEquals(setOf(Issue.Key(source, "#12")), request.closes)
+    }
+}

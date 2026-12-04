@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>at.ac.inso.busy</groupId>
+        <artifactId>binocular-parent</artifactId>
+        <version>0.0.1-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>binocular-app</artifactId>
+    <name>binocular app</name>
+    <description>Composition root: the only module that knows all others. Spring Boot wires core and the adapters; behaviour is selected by command and profile.</description>
+
+    <dependencies>
+        <dependency>
+            <groupId>at.ac.inso.busy</groupId>
+            <artifactId>binocular-core</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>at.ac.inso.busy</groupId>
+            <artifactId>binocular-web</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>at.ac.inso.busy</groupId>
+            <artifactId>binocular-cli</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>at.ac.inso.busy</groupId>
+            <artifactId>binocular-mcp</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>at.ac.inso.busy</groupId>
+            <artifactId>binocular-legacy</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>at.ac.inso.busy</groupId>
+            <artifactId>binocular-indexer-git-gix</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>at.ac.inso.busy</groupId>
+            <artifactId>binocular-indexer-github</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>at.ac.inso.busy</groupId>
+            <artifactId>binocular-indexer-gitlab</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>at.ac.inso.busy</groupId>
+            <artifactId>binocular-infrastructure-sql</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>at.ac.inso.busy</groupId>
+            <artifactId>binocular-infrastructure-arangodb</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <!-- Architecture rules over every module (core/README.md, modules.md "Package names"). -->
+        <dependency>
+            <groupId>com.tngtech.archunit</groupId>
+            <artifactId>archunit</artifactId>
+            <version>${archunit.version}</version>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+</project>

@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>at.ac.inso.busy</groupId>
+        <artifactId>binocular-parent</artifactId>
+        <version>0.0.1-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>binocular-driving</artifactId>
+    <packaging>pom</packaging>
+    <name>binocular driving adapters</name>
+    <description>Groups the driving adapters. They call the inbound ports of core and contain no logic of their own.</description>
+
+    <modules>
+        <module>web</module>
+        <module>cli</module>
+        <module>graphql</module>
+        <module>mcp</module>
+        <module>legacy</module>
+    </modules>
+
+    <!-- No shared dependency on core: cli, graphql and legacy declare it (compile), the mounts mcp and
+         web reach it only through graphql (runtime scope), see docs/architecture/modules.md. -->
+
+    <build>
+        <plugins>
+            <plugin>
+                <artifactId>maven-enforcer-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>enforce-layer-rules</id>
+                        <goals>
+                            <goal>enforce</goal>
+                        </goals>
+                        <configuration>
+                            <rules>
+                                <bannedDependencies>
+                                    <searchTransitive>true</searchTransitive>
+                                    <message>Driving adapters never depend on indexers, stores or app (ADR 0001).</message>
+                                    <excludes>
+                                        <exclude>at.ac.inso.busy:binocular-indexer*</exclude>
+                                        <exclude>at.ac.inso.busy:binocular-infrastructure*</exclude>
+                                        <exclude>at.ac.inso.busy:binocular-app</exclude>
+                                    </excludes>
+                                </bannedDependencies>
+                            </rules>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+</project>

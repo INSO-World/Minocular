@@ -1,0 +1,34 @@
+#!/bin/sh
+#
+# Commit-msg: the first line must be `#<issue id> <type>(<scope>)?: <description>`.
+# This script is the single home of the format regex: the commit-format CI workflow
+# runs it on the pull request title and on every commit. Installed automatically by
+# git-build-hook-maven-plugin on any `mvn` run (core.hooksPath), like pre-commit.
+# Rules: docs/project/engineering-practices.md
+
+MSG_FILE=${1:?usage: commit-msg <message-file>}
+
+# First line that is not blank and not a ';' comment (the template sets core.commentChar=';',
+# so '#<issue id>' survives the editor flow).
+SUBJECT=$(grep -v -e '^;' -e '^[[:space:]]*$' "$MSG_FILE" | head -n 1)
+
+# Messages git generates itself are exempt.
+case "$SUBJECT" in
+  "Merge "* | 'Revert "'* | "fixup! "* | "squash! "* | "amend! "*) exit 0 ;;
+esac
+
+TYPES='feat|fix|refactor|docs|test|chore|perf|ci'
+if printf '%s\n' "$SUBJECT" | grep -Eq "^#[0-9]+ ($TYPES)(\([a-z0-9-]+\))?: .+"; then
+  exit 0
+fi
+
+cat >&2 <<EOF
+Commit message rejected: "$SUBJECT"
+
+Expected: #<issue id> <type>(<scope>)?: <description>
+Example:  #42 feat(core): add checkpoint types
+Types:    $(printf '%s' "$TYPES" | sed 's/|/, /g')
+No issue (typo, CI tweak)? Use the placeholder #0.
+Rules:    docs/project/engineering-practices.md
+EOF
+exit 1

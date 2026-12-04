@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>at.ac.inso.busy</groupId>
+        <artifactId>binocular-parent</artifactId>
+        <version>0.0.1-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>binocular-infrastructure</artifactId>
+    <packaging>pom</packaging>
+    <name>binocular infrastructure</name>
+    <description>Groups the driven adapters that persist to a store. They store and map; they contain no logic (ADR 0002).</description>
+
+    <modules>
+        <module>sql</module>
+        <module>arangodb</module>
+    </modules>
+
+    <dependencies>
+        <dependency>
+            <groupId>at.ac.inso.busy</groupId>
+            <artifactId>binocular-core</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>at.ac.inso.busy</groupId>
+            <artifactId>binocular-core-testkit</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <artifactId>maven-enforcer-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>enforce-layer-rules</id>
+                        <goals>
+                            <goal>enforce</goal>
+                        </goals>
+                        <configuration>
+                            <rules>
+                                <bannedDependencies>
+                                    <searchTransitive>true</searchTransitive>
+                                    <message>Infrastructure adapters may depend only on core (ADR 0001).</message>
+                                    <excludes>
+                                        <exclude>at.ac.inso.busy:binocular-web</exclude>
+                                        <exclude>at.ac.inso.busy:binocular-cli</exclude>
+                                        <exclude>at.ac.inso.busy:binocular-legacy</exclude>
+                                        <exclude>at.ac.inso.busy:binocular-indexer*</exclude>
+                                        <exclude>at.ac.inso.busy:binocular-app</exclude>
+                                    </excludes>
+                                </bannedDependencies>
+                            </rules>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+</project>

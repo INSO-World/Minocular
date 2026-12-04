@@ -1,0 +1,80 @@
+name: pit
+
+# Mutation testing (PIT) of core and of the mapping packages of the adapters. Policy: the section "Testing" of
+# docs/project/engineering-practices.md. The threshold is pitest.mutation.threshold of the root pom.
+#   pull request  mutates only the Kotlin classes that the pull request adds or changes in core/src/main or in a
+#                 package mapping; a pull request without such a class skips the run
+#   schedule      mutates every target class of the root pom on develop, every night at 02:00 UTC
+
+on:
+  pull_request:
+  schedule:
+    - cron: '0 2 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pit-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The split local repository and the cache key are those of ci.yml, so this workflow restores the cache of ci.yml.
+  MAVEN_OPTS: -Daether.enhancedLocalRepository.split=true
+  MAVEN_CLI_OPTS: --batch-mode --no-transfer-progress
+
+jobs:
+  pit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # A schedule runs on the default branch (main); the nightly run mutates develop.
+          ref: ${{ github.event_name == 'schedule' && 'develop' || '' }}
+          # The diff against the base branch needs its history.
+          fetch-depth: 0
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.m2/repository/cached
+            ~/.m2/wrapper
+          key: maven-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-
+
+      - name: Changed target classes
+        id: targets
+        if: github.event_name == 'pull_request'
+        run: |
+          files=$(git diff --name-only --diff-filter=AMR "origin/${{ github.base_ref }}...HEAD" -- '*.kt' \
+            | grep -E '^core/src/main/kotlin/|/src/main/kotlin/.*/mapping/' || true)
+          # shortcut: the package of a file is its folder; read the package line when a file sits elsewhere.
+          classes=$(for f in $files; do
+            p=$(dirname "${f#*/src/main/kotlin/}" | tr / .)
+            for c in $(sed -nE 's/^([a-z]+ )*(class|interface|object) ([A-Za-z0-9_]+).*/\3/p' "$f") "$(basename "$f" .kt)Kt"; do
+              printf '%s,%s$*,' "$p.$c" "$p.$c"
+            done
+          done | sed 's/,$//')
+          modules=$(for f in $files; do echo "${f%%/src/main/*}"; done | sort -u | paste -sd, -)
+          echo "classes=$classes" >> "$GITHUB_OUTPUT"
+          echo "modules=$modules" >> "$GITHUB_OUTPUT"
+          echo "Changed target classes: ${classes:-none}"
+
+      # -am builds the upstream modules; their classes match no changed class, and failWhenNoMutations is false.
+      - name: PIT on the changed classes
+        if: github.event_name == 'pull_request' && steps.targets.outputs.classes != ''
+        # Through env, because bash would expand the $* of a class list that stands in the script.
+        env:
+          CLASSES: ${{ steps.targets.outputs.classes }}
+          MODULES: ${{ steps.targets.outputs.modules }}
+        run: >-
+          ./mvnw $MAVEN_CLI_OPTS -pl "$MODULES" -am
+          test-compile org.pitest:pitest-maven:mutationCoverage
+          "-Dpitest.targetClasses=$CLASSES"
+
+      - name: PIT on every target class
+        if: github.event_name == 'schedule'
+        run: ./mvnw $MAVEN_CLI_OPTS test-compile org.pitest:pitest-maven:mutationCoverage

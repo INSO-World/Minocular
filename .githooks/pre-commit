@@ -1,0 +1,43 @@
+#!/bin/sh
+#
+# Pre-commit: gitleaks on the staged changes, then ktlint (via spotless) on
+# staged Kotlin files — the same pinned gitleaks and ktlint as CI, so passing
+# here means passing there. gitleaks blocks a commit that holds a secret. ktlint
+# auto-formats staged files, re-stages them, blocks the commit if violations
+# remain that formatting can't fix, and blocks the commit if formatting reverted
+# every staged change (an empty commit). Installed automatically by
+# git-build-hook-maven-plugin on any `mvn` run.
+
+set -e
+cd "$(git rev-parse --show-toplevel)" || exit 1
+
+# The profile gitleaks of the root pom downloads the pinned gitleaks, so nobody installs it.
+echo "gitleaks: scanning staged changes for secrets..."
+mvn -q -N -Pgitleaks validate -Dgitleaks.scope=--staged
+
+STAGED=$(git diff --cached --name-only --diff-filter=ACM -- '*.kt' '*.kts')
+[ -n "$STAGED" ] || exit 0
+
+# spotlessFiles regex, matched against absolute paths — as a suffix, with '.'
+# standing in for the path separator so git's '/' and Windows' Java-side '\'
+# both match. (No $(pwd) prefix: on Windows it is an MSYS /c/... path that
+# never matches the C:\... paths spotless sees, silently selecting no files.)
+# shortcut: escapes only backslash and dot; other regex metacharacters and
+# quoted non-ASCII paths are not expected in this repo.
+ALTERNATIVES=$(printf '%s\n' "$STAGED" | sed 's/\\/\\\\/g; s/\./\\./g; s#/#.#g' | paste -sd'|' -)
+RE=".*[/\\\\]($ALTERNATIVES)\$"
+
+echo "ktlint (spotless): formatting staged Kotlin files..."
+mvn -q spotless:apply "-DspotlessFiles=$RE"
+
+# shortcut: re-stages whole files; git add -p partials are committed in full.
+printf '%s\n' "$STAGED" | while IFS= read -r f; do git add -- "$f"; done
+
+# The index held changes before formatting (STAGED is not empty). When formatting
+# reverted all of them, git would record an empty commit — block it instead.
+if git diff --cached --quiet; then
+  echo "pre-commit: ktlint formatting reverted every staged change; the commit would be empty. Nothing committed." >&2
+  exit 1
+fi
+
+exec mvn -q spotless:check "-DspotlessFiles=$RE"

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>at.ac.inso.busy</groupId>
+        <artifactId>binocular-driving</artifactId>
+        <version>0.0.1-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>binocular-mcp</artifactId>
+    <name>binocular mcp</name>
+    <description>MCP driving adapter: exposes the read-only query contract to agent hosts over Streamable HTTP. Translates MCP calls to engine calls and back; no logic (ADR 0003).</description>
+
+    <dependencies>
+        <dependency>
+            <groupId>at.ac.inso.busy</groupId>
+            <artifactId>binocular-graphql</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <!-- Mounts reach core only through graphql (ADR 0003); runtime scope makes a direct import a compile error. -->
+        <dependency>
+            <groupId>at.ac.inso.busy</groupId>
+            <artifactId>binocular-core</artifactId>
+            <version>${project.version}</version>
+            <scope>runtime</scope>
+        </dependency>
+    </dependencies>
+</project>

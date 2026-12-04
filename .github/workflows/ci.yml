@@ -1,0 +1,164 @@
+name: ci
+
+# Three stages, each a gate for the next:
+#   check        two jobs side by side: lint (ktlint via spotless, Maven Enforcer) and archunit (the
+#                ArchUnit rules; builds and installs every module once for the later jobs)
+#   unit         the unit tests and the coverage gate of each module, one job per module
+#   integration  the integration tests (classes named *IT, run by failsafe) of the whole reactor
+# Beside the stages, the job gitleaks scans every commit for secrets; it waits for no job and no job waits for it.
+# `./mvnw verify` (or `mvn verify`) locally runs all three at once. The Maven Wrapper pins Maven, because
+# the Forgejo runner image (catthehacker/ubuntu) has no Maven. The commit format has its own workflow, commit-format.yml.
+# Policy: docs/project/engineering-practices.md.
+
+on:
+  pull_request:
+  push:
+    branches: [main, develop]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The split local repository keeps the artifacts this build installs (installed/) apart from the
+  # downloaded ones (cached/): only cached/ goes into the cache, only installed/ is passed to later jobs.
+  MAVEN_OPTS: -Daether.enhancedLocalRepository.split=true
+  MAVEN_CLI_OPTS: --batch-mode --no-transfer-progress
+
+jobs:
+  gitleaks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # gitleaks reads every commit; the default shallow clone holds only the last one.
+          fetch-depth: 0
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.m2/repository/cached
+            ~/.m2/wrapper
+          key: maven-gitleaks-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-gitleaks-
+
+      # The profile gitleaks of the root pom downloads the pinned gitleaks, checks its sha256 and runs it with the
+      # default rules and .gitleaksignore. -q hides the download progress, not the findings.
+      # shortcut: scans the whole history on every run; pass only the new commits (--log-opts) when the job gets slow.
+      - name: Secret scan of every commit
+        run: ./mvnw $MAVEN_CLI_OPTS -q -N -Pgitleaks validate
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.m2/repository/cached
+            ~/.m2/wrapper
+          key: maven-lint-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-lint-
+
+      - name: Every module has a unit job
+        run: |
+          expected=$(for pom in $(git ls-files '*pom.xml'); do grep -q '<modules>' "$pom" || dirname "$pom"; done | sort)
+          listed=$(sed -n 's/^ *module: \[\(.*\)\]/\1/p' .github/workflows/ci.yml | tr -d ' ' | tr ',' '\n' | sort)
+          if [ "$expected" != "$listed" ]; then
+            echo "::error::The unit matrix in ci.yml differs from the module poms"
+            diff <(echo "$expected") <(echo "$listed")
+            exit 1
+          fi
+
+      # validate runs the Enforcer rules of every module; spotless:check runs ktlint without compiling.
+      - name: ktlint and Enforcer
+        run: ./mvnw $MAVEN_CLI_OPTS validate spotless:check
+
+  archunit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.m2/repository/cached
+            ~/.m2/wrapper
+          key: maven-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-
+
+      # install runs the ArchUnit tests and installs every module for the unit jobs. The lint job checks the
+      # format and the unit jobs gate coverage, so spotless and JaCoCo are skipped here.
+      - name: ArchUnit
+        run: ./mvnw $MAVEN_CLI_OPTS install -Dtest='Architecture*Test' -Dsurefire.failIfNoSpecifiedTests=false -DskipITs -Djacoco.skip=true -Dspotless.check.skip=true
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: installed-modules
+          path: ~/.m2/repository/installed
+          retention-days: 1
+
+  unit:
+    needs: [lint, archunit]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [core, core-testkit, driving/cli, driving/graphql, driving/legacy, driving/mcp, driving/web, indexer/http, indexer/git/gix, indexer/github, indexer/gitlab, infrastructure/sql, infrastructure/arangodb, app]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.m2/repository/cached
+            ~/.m2/wrapper
+          key: maven-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-
+      - uses: actions/download-artifact@v8
+        with:
+          name: installed-modules
+          path: ~/.m2/repository/installed
+
+      # The upstream modules come from installed/ of the archunit job. ArchitectureTest reads every module's
+      # target/classes, which exist only in the archunit job, so it runs there and not here.
+      - name: Unit tests and coverage of ${{ matrix.module }}
+        run: ./mvnw $MAVEN_CLI_OPTS -pl "${{ matrix.module }}" verify -DskipITs -Dtest='!ArchitectureTest' -Dsurefire.failIfNoSpecifiedTests=false
+
+  integration:
+    needs: unit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.m2/repository/cached
+            ~/.m2/wrapper
+          key: maven-${{ hashFiles('**/pom.xml') }}
+          restore-keys: maven-
+
+      # -Dtest matches no class, so surefire runs no unit test; the unit jobs ran them and gated coverage.
+      # The GitHub runner has Docker, so Testcontainers (PostgreSQL, ArangoDB) can start here.
+      - name: Integration tests
+        run: ./mvnw $MAVEN_CLI_OPTS verify -Dtest=NoUnitTests -Dsurefire.failIfNoSpecifiedTests=false -Djacoco.skip=true -Dspotless.check.skip=true

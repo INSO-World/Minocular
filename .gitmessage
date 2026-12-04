@@ -1,0 +1,8 @@
+
+
+; Format:  #<issue id> <type>(<scope>)?: <description>
+; Example: #42 feat(core): add checkpoint types
+; Types:   feat, fix, refactor, docs, test, chore, perf, ci
+; No issue (typo, CI tweak)? Use the placeholder #0.
+; Lines starting with ';' are ignored (core.commentChar is ';' so '#<id>' is kept).
+; Rules: docs/project/engineering-practices.md

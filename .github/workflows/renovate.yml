@@ -1,0 +1,19 @@
+name: Renovate
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+
+jobs:
+  renovate:
+    runs-on: ubuntu-latest   # make sure your Forgejo runner has this label
+    container: ghcr.io/renovatebot/renovate:latest
+    steps:
+      - run: renovate
+        env:
+          RENOVATE_PLATFORM: ${{ github.server_url == 'https://github.com' && 'github' || 'forgejo' }}
+          RENOVATE_ENDPOINT: ${{ github.api_url }}
+          RENOVATE_TOKEN: ${{ secrets.RENOVATE_TOKEN }}
+          RENOVATE_REPOSITORIES: ${{ github.repository }}
+          RENOVATE_GITHUB_COM_TOKEN: ${{ secrets.RENOVATE_GITHUB_COM_TOKEN }}
+          LOG_LEVEL: info

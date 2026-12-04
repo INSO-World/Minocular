@@ -1,0 +1,60 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  // Only develop: main takes changes only from develop (docs/project/engineering-practices.md)
+  "baseBranchPatterns": ["develop"],
+  // Only open PRs on Monday mornings
+  "timezone": "Europe/Vienna",
+  "schedule": ["before 6am on monday"],
+  "labels": ["dependencies"],
+  "prConcurrentLimit": 5,
+  "minimumReleaseAge": "3 days",
+  "dependencyDashboard": { "autoclose": true },
+  "packageRules": [
+    {
+      "description": "Our own reactor modules (child poms' <parent>) are not published anywhere",
+      "matchPackageNames": ["at.ac.inso.busy:**"],
+      "enabled": false
+    },
+    {
+      "description": "Automerge minor and patch updates once CI passes",
+      "matchUpdateTypes": ["minor", "patch", "digest"],
+      "automerge": true
+    },
+    {
+      "description": "Bundle all GitHub/Forgejo Actions updates into one PR",
+      "matchManagers": ["github-actions"],
+      "groupName": "actions"
+    },
+    {
+      "description": "Hold major updates for manual approval on the dashboard",
+      "matchUpdateTypes": ["major"],
+      "dependencyDashboardApproval": true
+    }
+  ],
+  "customManagers": [
+    {
+      // The gitleaks-<os> profiles of the root pom pin a sha256 per release asset. Renovate bumps only the
+      // version, so CI fails on the old sha256 until a human copies the new ones from the release's checksums.txt.
+      "customType": "regex",
+      "description": "gitleaks, which the profile gitleaks of the root pom downloads",
+      "managerFilePatterns": ["/^pom\\.xml$/"],
+      "matchStrings": ["<gitleaks\\.version>(?<currentValue>[^<]+)</gitleaks\\.version>"],
+      "depNameTemplate": "gitleaks/gitleaks",
+      "datasourceTemplate": "github-releases",
+      "extractVersionTemplate": "^v(?<version>.+)$"
+    },
+    {
+      "customType": "regex",
+      "description": "mermaid-cli (mmdc), which the workflow docs.yml installs",
+      "managerFilePatterns": ["/^\\.github/workflows/docs\\.yml$/"],
+      "matchStrings": ["MERMAID_CLI_VERSION: (?<currentValue>\\S+)"],
+      "depNameTemplate": "@mermaid-js/mermaid-cli",
+      "datasourceTemplate": "npm"
+    }
+  ],
+  "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": ["before 6am on the first day of the month"]
+  }
+}

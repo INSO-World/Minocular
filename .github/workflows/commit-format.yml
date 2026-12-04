@@ -1,0 +1,48 @@
+name: commit-format
+
+# Checks the pull request title and every commit in the PR with the same script the
+# local commit-msg hook uses (.githooks/commit-msg), so there is one regex, not two.
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  commit-format:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Check PR title and commit messages
+        # Values go through env, never interpolated into the script (title is user input).
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          status=0
+          msg=$(mktemp)
+
+          printf '%s\n' "$PR_TITLE" > "$msg"
+          # GitHub generates the title from the branch name: feat/0/core-skeleton gives "Feat/0/core skeleton".
+          lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+          generated=$(printf '%s' "$HEAD_REF" | tr '_-' '  ')
+          if [ "$(lower "$PR_TITLE")" != "$(lower "$generated")" ] && ! sh .githooks/commit-msg "$msg"; then
+            echo "::error::Pull request title does not follow the commit format"
+            status=1
+          fi
+
+          for sha in $(git rev-list --no-merges "$BASE_SHA..$HEAD_SHA"); do
+            git log -1 --format=%B "$sha" > "$msg"
+            if ! sh .githooks/commit-msg "$msg"; then
+              echo "::error::Commit $sha does not follow the commit format"
+              status=1
+            fi
+          done
+
+          exit $status

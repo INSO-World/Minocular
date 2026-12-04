@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>at.ac.inso.busy</groupId>
+        <artifactId>binocular-driving</artifactId>
+        <version>0.0.1-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>binocular-legacy</artifactId>
+    <name>binocular legacy</name>
+    <description>Legacy mount: serves the frozen GraphQL schema of the old backend at /graphQl and, from v1.1, the Legacy export; reads through the read ports of core.</description>
+
+    <dependencies>
+        <!-- The frozen schema is not the designed query contract, so this mount reads core directly, not through graphql. -->
+        <dependency>
+            <groupId>at.ac.inso.busy</groupId>
+            <artifactId>binocular-core</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+    </dependencies>
+</project>

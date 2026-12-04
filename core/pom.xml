@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>at.ac.inso.busy</groupId>
+        <artifactId>binocular-parent</artifactId>
+        <version>0.0.1-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>binocular-core</artifactId>
+    <name>binocular core</name>
+    <description>Domain, ports and application layer. Framework-free (ADR 0001).</description>
+
+    <build>
+        <plugins>
+            <!-- Allow-list: core may only use Kotlin at compile scope. Adding a dependency here is a
+                 deliberate, reviewed change to this rule. -->
+            <plugin>
+                <artifactId>maven-enforcer-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>enforce-core-purity</id>
+                        <goals>
+                            <goal>enforce</goal>
+                        </goals>
+                        <configuration>
+                            <rules>
+                                <bannedDependencies>
+                                    <searchTransitive>true</searchTransitive>
+                                    <message>core must stay framework-free (ADR 0001). Allowed compile dependencies are listed in this rule.</message>
+                                    <excludes>
+                                        <exclude>*:*:*:*:compile</exclude>
+                                    </excludes>
+                                    <includes>
+                                        <include>org.jetbrains.kotlin:*:*:*:compile</include>
+                                        <include>org.jetbrains:annotations:*:*:compile</include>
+                                        <!-- ADR 0009, decision 5: coroutines in core. -->
+                                        <include>org.jetbrains.kotlinx:kotlinx-coroutines-core:*:*:compile</include>
+                                        <include>org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:*:*:compile</include>
+                                    </includes>
+                                </bannedDependencies>
+                            </rules>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+</project>

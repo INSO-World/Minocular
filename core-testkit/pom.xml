@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>at.ac.inso.busy</groupId>
+        <artifactId>binocular-parent</artifactId>
+        <version>0.0.1-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>binocular-core-testkit</artifactId>
+    <name>binocular core testkit</name>
+    <description>Contract tests and shared fixtures for the ports of core. Adapters depend on it in test scope.</description>
+
+    <properties>
+        <!-- The suites here are abstract; they are covered through the adapters that subclass them. -->
+        <jacoco.skip>true</jacoco.skip>
+    </properties>
+
+    <dependencies>
+        <dependency>
+            <groupId>at.ac.inso.busy</groupId>
+            <artifactId>binocular-core</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <!-- The testkit's main sources are test classes, so JUnit is a compile dependency here. -->
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>compile</scope>
+        </dependency>
+    </dependencies>
+</project>

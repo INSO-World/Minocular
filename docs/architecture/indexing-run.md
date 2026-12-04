@@ -1,0 +1,116 @@
+# Indexing run
+
+Granularity: one Indexing Run from a driving adapter, through `core`, to the indexers and the store. The ports are in [ports.md](./ports.md). Terms are defined in the root [CONTEXT.md](../../CONTEXT.md); the decisions behind this flow are in [ADR 0002](../adr/0002-append-only-facts-with-core-projections.md).
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant D as Driving adapter (cli, command endpoint)
+    participant C as core (application layer)
+    participant X as Indexer (outbound port)
+    participant S as Store (outbound ports)
+
+    D->>C: start run (project, Source kinds, run mode, optional Index window, optional Reset code)
+    C->>S: begin run (one atomic call: check for an active Indexing Run or Rebuild of the Project whose Run lease holds, check the Index window, Reset if the code matches, claim)
+    alt AlreadyActive
+        C-->>D: rejected, with the id of the active run
+    else WindowMismatch
+        C-->>D: rejected, with the stored and the requested window, what a Reset would delete, and a Reset code
+    else Started
+        C-->>D: run id
+    end
+
+    opt the user cancels the active run, also from a second process
+        D->>C: cancel run (run id)
+        C->>S: record the Cancellation (RunRegistry)
+        C-->>D: Cancelling or NotActive
+    end
+
+    loop each Source of the selected Source kinds
+        C->>S: load Checkpoint
+        C->>X: read changes since the Checkpoint or the Index window start, up to the Index window end
+        X-->>C: batch of Facts (provider data mapped to domain types), for a VCS Source with Commit stubs and Blobs
+        C->>S: read the latest Facts for the keys of the batch (FactLog)
+        C->>C: derive observed Facts
+        C->>S: append Facts, Commit stubs, Blobs and Checkpoint in one transaction
+        C->>S: update run snapshot (state, items read, Provider total), and renew the Run lease once 30 s have passed since the last renewal
+        S-->>C: continue, Cancellation recorded or Run lease lost
+    end
+
+    C->>S: read, page by page, the keys of the entities that the Facts after the Rebuild marker touched (FactLog)
+    loop each chunk of the Rebuild
+        C->>S: replay the Facts of the entities of the chunk, and read the Blobs that the File changes of the chunk name (FactLog)
+        C->>X: find the Mentions in the stored texts of the chunk (MentionFinder)
+        C->>C: compute Current state, Links and Ownership, resolve unresolved Links
+        C->>S: write the projections of the chunk in one transaction, and the Rebuild marker with the last chunk
+        C->>S: update run snapshot (Rebuild: entities recomputed, entities in total), and renew the Run lease once 30 s have passed since the last renewal
+        S-->>C: continue, Cancellation recorded or Run lease lost
+    end
+
+    C->>S: save run summary (range examined, Facts by kind, no-changes flag, warnings, Rebuild completed, failure reason of a failed run)
+
+    D->>C: get run status (the consumer polls)
+    C->>S: read run snapshot
+    C-->>D: snapshot per Source kind (state, items read, Provider total, As-of time) and of the Rebuild (state, entities recomputed, entities in total)
+```
+
+## Index window, Reset and Source state
+
+The window check inside "begin run", decided in [ADR 0005](../adr/0005-index-window-and-reset.md). It runs inside the atomic call that also checks for an active run: an empty Project takes the requested window, and a Project with data keeps its window unless a matching Reset code is presented.
+
+```mermaid
+flowchart TD
+    A(["start run: requested window, maybe a Reset code"]) --> B{"Does any Source of the Project hold a Fact or a Checkpoint?"}
+    B -- "no, the Project is empty" --> C["the requested window, or all history if none, becomes the Index window"]
+    B -- yes --> D{"Window absent, or equal to the stored one?"}
+    D -- yes --> E["keep the stored window"]
+    D -- no --> F{"Reset code presented?"}
+    F -- no --> G[/"rejected: WindowMismatch with stored and requested window, per-Source counts a Reset would delete, and a Reset code"/]
+    F -- yes --> H{"Does the code match the Project, the stored window, the requested window and the Project's latest run id?"}
+    H -- no --> G
+    H -- yes --> I["delete all of the Project's data and run records, set the requested window"]
+    C --> J(["claim the run"])
+    E --> J
+    I --> J
+```
+
+The state of one Source for the Project's current Index window. A Reset moves every Source of the Project to Not indexed; the Sources the run then reads become Incomplete with their first batch.
+
+```mermaid
+stateDiagram-v2
+    [*] --> NotIndexed
+    NotIndexed: Not indexed (no Fact, no Checkpoint)
+    Incomplete: Incomplete (data stored, no run has completed the Source)
+    Indexed: Indexed (as-of time = start of the latest completing run)
+    NotIndexed --> Incomplete: first batch appended
+    Incomplete --> Incomplete: run interrupted, cancelled or failed: the next run continues from the Checkpoints
+    Incomplete --> Indexed: a run completes the Source
+    Indexed --> Indexed: a run completes the Source again, and the as-of time becomes the start of that run
+    Incomplete --> NotIndexed: Reset
+    Indexed --> NotIndexed: Reset
+```
+
+Scenarios that the contract tests of `RunRegistry` and the run flow must cover. `index` is the CLI command that starts an Indexing Run. Window A and window B are two different Index windows. Every row states the complete starting point, so no row depends on another. The Index window, its window flag and the Reset come after v1.0 ([ADR 0005](../adr/0005-index-window-and-reset.md), [`vision.md`](../project/vision.md), constraint C2); in v1.0 the window is all history, so the rows that pass a window flag or a Reset code describe the later behaviour.
+
+| # | Starting point | The user runs | Result |
+|---|---|---|---|
+| 1 | The Project is empty: no Source holds a Fact or a Checkpoint. | `index` with no window flag | The Index window is set to all history, and the run starts. |
+| 2 | The Project is empty. The process of an earlier run died before it stored a Fact or a Checkpoint. | `index` with window A | Window A is stored as the Index window. Nothing is deleted and no Reset code is needed. |
+| 3 | The Index window is all history. The VCS Source is Incomplete after an interrupted run. | `index` with window A and no Reset code | `WindowMismatch` with a Reset code. The store is unchanged and no run record is written. |
+| 4 | The Index window is all history. The VCS Source is Incomplete after an interrupted run. | `index` with no window flag | The run continues under all history. It reads each Ref from its Checkpoint, or from the window start where the Ref has no Checkpoint, until the VCS Source is Indexed. |
+| 5 | The Index window is all history. The VCS Source is Incomplete after an interrupted run. | `index` with window A and the Reset code from the `WindowMismatch` of row 3 | All Facts, projections, Checkpoints and run records of the Project are deleted, window A is stored, and a full run for window A starts. |
+| 6 | As in row 3, and a `WindowMismatch` returned Reset code C. Afterwards a run started, so the Project's latest run id differs from the run id that Reset code C was derived from. | `index` with window A and Reset code C | Rejected with a new `WindowMismatch` that carries a new Reset code. The store is unchanged. |
+| 7 | Window A is stored and the VCS Source is Indexed. | `index` with window B that is narrower, wider, shifted, overlapping with or disjoint from window A | `WindowMismatch` with a Reset code. The store is unchanged until a second run presents the Reset code, as in rows 3 and 5. |
+| 8 | Window A is stored and the VCS Source is Indexed. | `index` with a window that is written differently from window A but normalises to a range equal to that of window A (`2024-01-01` and `2024-01-01T00:00:00Z`) | The two windows are equal. The run proceeds under window A and no Reset code is needed. |
+| 9 | A Reset was performed and its run failed. The VCS Source is Incomplete. | `index` with no window flag | The run continues from the Checkpoints stored since the Reset. No data deleted by the Reset returns. |
+| 10 | A Reset was performed and its run was limited to the VCS Source kind. | A query of the Source states | The VCS Source is Incomplete or Indexed, and the ITS and CI Sources are Not indexed. |
+| 11 | Project P holds the git Account `alice@example.org`, and Project Q holds a git Account `alice@example.org` of its own ([ADR 0002](../adr/0002-append-only-facts-with-core-projections.md), amendment "entity identity"). Window A is stored for P, and a `WindowMismatch` for window B on P returned a Reset code. | `index` on P with window B and the Reset code from the `WindowMismatch` for window B | All Facts, projections, Checkpoints, run records and Accounts of P are deleted, including the git Account `alice@example.org` of P. The git Account `alice@example.org` of Q and every Fact of Q are unchanged. |
+
+Notes on steps that the diagram cannot show:
+
+- For a VCS Source, a Ref's Checkpoint is written only after the whole Walk of the Ref is loaded. Earlier batches append Facts, Commit stubs and Blobs, and no Checkpoint.
+- When the answer to an update of the run snapshot says that a Cancellation is recorded, `core` stops the Indexing Run at the next checkpoint-safe boundary and finishes the Indexing Run as Cancelled ([ADR 0002](../adr/0002-append-only-facts-with-core-projections.md), amendment "Blob content and Cancellation").
+- `RunRegistry` marks an active Indexing Run of the Project as Interrupted only when the Run lease of the active Indexing Run has expired (`CONTEXT.md`, Run lease).
+- A cancelled, failed or interrupted Indexing Run skips its Rebuild or stops its Rebuild between two chunks, and the next Rebuild covers the Facts of the Indexing Run ([`indexing.md`](./domains/indexing.md), section "Rebuild").
+- Outcomes of an outbound call that `core` understands (throttled until a time, unauthorized, unavailable) appear in the snapshot as warnings or as a failure.
+- A run that examined zero items is reported with a warning, never as a plain "no changes". The one exception is a run over a closed Index window that was already read completely: it reports "window closed".

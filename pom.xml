@@ -1,0 +1,425 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>4.2.0</version>
+        <relativePath/> <!-- lookup parent from repository -->
+    </parent>
+
+    <groupId>at.ac.inso.busy</groupId>
+    <artifactId>binocular-parent</artifactId>
+    <version>0.0.1-SNAPSHOT</version>
+    <packaging>pom</packaging>
+    <name>binocular</name>
+    <description>Backend project for Binocular</description>
+    <url>
+        https://busy.inso-world.com/projects/binocular/
+    </url>
+
+    <licenses>
+        <license>
+            <name>MIT</name>
+        </license>
+    </licenses>
+    <developers>
+        <developer>
+            <id>stoegerm</id>
+            <name>Manuel Stöger</name>
+            <email>manuel.stoeger@inso-world.com</email>
+            <url>https://www.inso-world.com/profile-manuel-stoeger.html</url>
+            <organization>INSO/BUSY</organization>
+            <organizationUrl>https://www.inso-world.com</organizationUrl>
+            <roles>
+                <role>researcher</role>
+                <role>developer</role>
+            </roles>
+            <timezone>Europe/Vienna</timezone>
+        </developer>
+        <developer>
+            <id>kastenmeierk</id>
+            <name>Kai Kastenmeier</name>
+            <email>kai.kastenmeier@inso-world.com</email>
+            <organization>INSO/BUSY</organization>
+            <organizationUrl>https://www.inso-world.com</organizationUrl>
+            <roles>
+                <role>researcher</role>
+                <role>developer</role>
+            </roles>
+            <timezone>Europe/Vienna</timezone>
+        </developer>
+    </developers>
+    <scm>
+        <url>
+            https://github.com/INSO-World/Binocular
+        </url>
+    </scm>
+
+    <!-- The module list is the single source of truth for the module structure
+         (see docs/architecture/modules.md, which CI checks against these poms). -->
+    <modules>
+        <module>core</module>
+        <module>core-testkit</module>
+        <module>driving</module>
+        <module>indexer</module>
+        <module>infrastructure</module>
+        <module>app</module>
+    </modules>
+
+    <properties>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <java.version>25</java.version>
+        <kotlin.version>2.4.20</kotlin.version>
+        <kotlin.code.style>official</kotlin.code.style>
+
+        <!-- Quality gates. Policy: docs/project/engineering-practices.md. These are the only place for the numbers. -->
+        <coverage.line.min>0.85</coverage.line.min>
+        <coverage.branch.min>0.85</coverage.branch.min>
+        <!-- Mutation threshold in percent of the mutants of the mutated classes; it may only ever be raised. -->
+        <pitest.mutation.threshold>80</pitest.mutation.threshold>
+        <!-- PIT target classes. .github/workflows/pit.yml narrows them to the changed classes of a pull request. -->
+        <pitest.targetClasses>at.ac.inso.busy.binocular.core.*,at.ac.inso.busy.binocular.*.mapping.*</pitest.targetClasses>
+
+        <jacoco.version>0.8.16</jacoco.version>
+        <gitbuildhook.version>3.6.0</gitbuildhook.version>
+        <spotless.version>3.12.0</spotless.version>
+        <ktlint.version>1.8.0</ktlint.version>
+        <pitest.version>1.30.2</pitest.version>
+        <pitest-junit5.version>1.2.3</pitest-junit5.version>
+        <archunit.version>1.5.1</archunit.version>
+        <download-maven-plugin.version>1.13.0</download-maven-plugin.version>
+        <exec-maven-plugin.version>3.8.0</exec-maven-plugin.version>
+
+        <!-- Secret scan, profile `gitleaks`. A new version needs every gitleaks.sha256 in the gitleaks-<os>
+             profiles below, from gitleaks_<version>_checksums.txt of the release. -->
+        <gitleaks.version>8.30.1</gitleaks.version>
+        <!-- No gitleaks-<os> profile matched: the download fails with this name in the URL. -->
+        <gitleaks.platform>unsupported-os</gitleaks.platform>
+        <gitleaks.archive>tar.gz</gitleaks.archive>
+        <gitleaks.executable>gitleaks</gitleaks.executable>
+        <!-- Empty: scan every commit. .githooks/pre-commit sets the gitleaks flag that scans the staged changes only. -->
+        <gitleaks.scope/>
+    </properties>
+
+    <!-- Inherited by every module. Versions come from the Spring Boot parent. -->
+    <dependencies>
+        <dependency>
+            <groupId>org.jetbrains.kotlin</groupId>
+            <artifactId>kotlin-stdlib</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.jetbrains.kotlin</groupId>
+            <artifactId>kotlin-test-junit5</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <sourceDirectory>${project.basedir}/src/main/kotlin</sourceDirectory>
+        <testSourceDirectory>${project.basedir}/src/test/kotlin</testSourceDirectory>
+
+        <pluginManagement>
+            <plugins>
+                <!-- Not bound by default: run with `mvn org.pitest:pitest-maven:mutationCoverage` on core and
+                     the mapping packages (see engineering-practices.md). -->
+                <plugin>
+                    <groupId>org.pitest</groupId>
+                    <artifactId>pitest-maven</artifactId>
+                    <version>${pitest.version}</version>
+                    <configuration>
+                        <targetClasses>${pitest.targetClasses}</targetClasses>
+                        <mutationThreshold>${pitest.mutation.threshold}</mutationThreshold>
+                        <failWhenNoMutations>false</failWhenNoMutations>
+                    </configuration>
+                    <dependencies>
+                        <dependency>
+                            <groupId>org.pitest</groupId>
+                            <artifactId>pitest-junit5-plugin</artifactId>
+                            <version>${pitest-junit5.version}</version>
+                        </dependency>
+                    </dependencies>
+                </plugin>
+            </plugins>
+        </pluginManagement>
+
+        <plugins>
+            <!-- Executions (compile, test-compile) and jvmTarget come from the Spring Boot parent. -->
+            <plugin>
+                <groupId>org.jetbrains.kotlin</groupId>
+                <artifactId>kotlin-maven-plugin</artifactId>
+            </plugin>
+
+            <plugin>
+                <artifactId>maven-enforcer-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>enforce-environment</id>
+                        <goals>
+                            <goal>enforce</goal>
+                        </goals>
+                        <configuration>
+                            <rules>
+                                <requireJavaVersion>
+                                    <version>[25,)</version>
+                                </requireJavaVersion>
+                                <requireMavenVersion>
+                                    <version>[3.9.0,)</version>
+                                </requireMavenVersion>
+                            </rules>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+
+            <!-- Format gate: `mvn spotless:apply` fixes, CI only checks. Keep values in
+                 .editorconfig so IDE and CLI agree; add no ktlint rule overrides. -->
+            <plugin>
+                <groupId>com.diffplug.spotless</groupId>
+                <artifactId>spotless-maven-plugin</artifactId>
+                <version>${spotless.version}</version>
+                <configuration>
+                    <kotlin>
+                        <ktlint>
+                            <version>${ktlint.version}</version>
+                        </ktlint>
+                    </kotlin>
+                </configuration>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>check</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+
+            <!-- Developer convenience, root only: points core.hooksPath at the committed
+                 .githooks (gitleaks and ktlint pre-commit, commit-format commit-msg) and sets the commit
+                 template after one build. commentChar ';' keeps '#<issue id>' from being
+                 stripped as a comment in the editor flow. -->
+            <plugin>
+                <groupId>com.rudikershaw.gitbuildhook</groupId>
+                <artifactId>git-build-hook-maven-plugin</artifactId>
+                <version>${gitbuildhook.version}</version>
+                <inherited>false</inherited>
+                <configuration>
+                    <gitConfig>
+                        <core.hooksPath>.githooks</core.hooksPath>
+                        <commit.template>.gitmessage</commit.template>
+                        <core.commentChar>;</core.commentChar>
+                    </gitConfig>
+                </configuration>
+                <executions>
+                    <execution>
+                        <id>install-git-hooks</id>
+                        <phase>initialize</phase>
+                        <goals>
+                            <goal>configure</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+
+            <!-- Integration tests are classes named *IT; failsafe runs them in `verify`, after the unit
+                 tests. Executions come from the Spring Boot parent. CI skips them per stage with -DskipITs. -->
+            <plugin>
+                <artifactId>maven-failsafe-plugin</artifactId>
+            </plugin>
+
+            <plugin>
+                <groupId>org.jacoco</groupId>
+                <artifactId>jacoco-maven-plugin</artifactId>
+                <version>${jacoco.version}</version>
+                <executions>
+                    <execution>
+                        <id>prepare-agent</id>
+                        <goals>
+                            <goal>prepare-agent</goal>
+                        </goals>
+                    </execution>
+                    <execution>
+                        <id>report</id>
+                        <phase>verify</phase>
+                        <goals>
+                            <goal>report</goal>
+                        </goals>
+                    </execution>
+                    <execution>
+                        <id>check</id>
+                        <phase>verify</phase>
+                        <goals>
+                            <goal>check</goal>
+                        </goals>
+                        <configuration>
+                            <rules>
+                                <rule>
+                                    <element>BUNDLE</element>
+                                    <limits>
+                                        <limit>
+                                            <counter>LINE</counter>
+                                            <value>COVEREDRATIO</value>
+                                            <minimum>${coverage.line.min}</minimum>
+                                        </limit>
+                                        <limit>
+                                            <counter>BRANCH</counter>
+                                            <value>COVEREDRATIO</value>
+                                            <minimum>${coverage.branch.min}</minimum>
+                                        </limit>
+                                    </limits>
+                                </rule>
+                            </rules>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+
+    <profiles>
+        <!-- Secret scan, root only: `mvn -N -Pgitleaks validate`. The build downloads the gitleaks release for
+             this machine, checks its sha256 and runs it, so nobody installs gitleaks. Default rules;
+             .gitleaksignore holds the fingerprints of accepted findings. Policy: docs/project/engineering-practices.md. -->
+        <profile>
+            <id>gitleaks</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>com.googlecode.maven-download-plugin</groupId>
+                        <artifactId>download-maven-plugin</artifactId>
+                        <version>${download-maven-plugin.version}</version>
+                        <inherited>false</inherited>
+                        <executions>
+                            <execution>
+                                <id>download-gitleaks</id>
+                                <phase>validate</phase>
+                                <goals>
+                                    <goal>wget</goal>
+                                </goals>
+                                <configuration>
+                                    <uri>https://github.com/gitleaks/gitleaks/releases/download/v${gitleaks.version}/gitleaks_${gitleaks.version}_${gitleaks.platform}.${gitleaks.archive}</uri>
+                                    <sha256>${gitleaks.sha256}</sha256>
+                                    <unpack>true</unpack>
+                                    <outputDirectory>${project.build.directory}/gitleaks</outputDirectory>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.codehaus.mojo</groupId>
+                        <artifactId>exec-maven-plugin</artifactId>
+                        <version>${exec-maven-plugin.version}</version>
+                        <inherited>false</inherited>
+                        <executions>
+                            <execution>
+                                <id>run-gitleaks</id>
+                                <phase>validate</phase>
+                                <goals>
+                                    <goal>exec</goal>
+                                </goals>
+                                <configuration>
+                                    <executable>${project.build.directory}/gitleaks/${gitleaks.executable}</executable>
+                                    <!-- redact keeps a found secret out of the log; verbose names the rule, file and commit. -->
+                                    <commandlineArgs>git ${gitleaks.scope} --redact --verbose --no-banner</commandlineArgs>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+
+        <!-- The gitleaks release asset of this machine; Maven activates the matching profile by itself. -->
+        <profile>
+            <id>gitleaks-darwin-arm64</id>
+            <activation>
+                <os>
+                    <family>mac</family>
+                    <arch>aarch64</arch>
+                </os>
+            </activation>
+            <properties>
+                <gitleaks.platform>darwin_arm64</gitleaks.platform>
+                <gitleaks.sha256>b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5</gitleaks.sha256>
+            </properties>
+        </profile>
+        <profile>
+            <id>gitleaks-darwin-x64</id>
+            <activation>
+                <os>
+                    <family>mac</family>
+                    <arch>x86_64</arch>
+                </os>
+            </activation>
+            <properties>
+                <gitleaks.platform>darwin_x64</gitleaks.platform>
+                <gitleaks.sha256>dfe101a4db2255fc85120ac7f3d25e4342c3c20cf749f2c20a18081af1952709</gitleaks.sha256>
+            </properties>
+        </profile>
+        <profile>
+            <id>gitleaks-linux-arm64</id>
+            <activation>
+                <os>
+                    <name>linux</name>
+                    <arch>aarch64</arch>
+                </os>
+            </activation>
+            <properties>
+                <gitleaks.platform>linux_arm64</gitleaks.platform>
+                <gitleaks.sha256>e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080</gitleaks.sha256>
+            </properties>
+        </profile>
+        <profile>
+            <id>gitleaks-linux-x64</id>
+            <activation>
+                <os>
+                    <name>linux</name>
+                    <arch>amd64</arch>
+                </os>
+            </activation>
+            <properties>
+                <gitleaks.platform>linux_x64</gitleaks.platform>
+                <gitleaks.sha256>551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb</gitleaks.sha256>
+            </properties>
+        </profile>
+        <profile>
+            <id>gitleaks-windows-arm64</id>
+            <activation>
+                <os>
+                    <family>windows</family>
+                    <arch>aarch64</arch>
+                </os>
+            </activation>
+            <properties>
+                <gitleaks.platform>windows_arm64</gitleaks.platform>
+                <gitleaks.archive>zip</gitleaks.archive>
+                <gitleaks.executable>gitleaks.exe</gitleaks.executable>
+                <gitleaks.sha256>b95f5e4f5c425cedca7ee203d9afd29597e692c4924a12ed42f970537c72cc0f</gitleaks.sha256>
+            </properties>
+        </profile>
+        <profile>
+            <id>gitleaks-windows-x64</id>
+            <activation>
+                <os>
+                    <family>windows</family>
+                    <arch>amd64</arch>
+                </os>
+            </activation>
+            <properties>
+                <gitleaks.platform>windows_x64</gitleaks.platform>
+                <gitleaks.archive>zip</gitleaks.archive>
+                <gitleaks.executable>gitleaks.exe</gitleaks.executable>
+                <gitleaks.sha256>d29144deff3a68aa93ced33dddf84b7fdc26070add4aa0f4513094c8332afc4e</gitleaks.sha256>
+            </properties>
+        </profile>
+    </profiles>
+
+</project>
