@@ -55,12 +55,13 @@ data class SourceSummary(
 
     companion object {
         /**
-         * The SourceSummary of a Source that an Indexing Run read to its end. A Source without an examined item reports
-         * NOTHING_EXAMINED with a warning, never a plain "no changes" (`indexing-run.md`, the notes below the diagrams).
+         * The SourceSummary of a Source that an Indexing Run read. [rangeExamined] is the Index window of the run when the run
+         * read the Source to its end, and null when the run stopped before the end of the Source. A Source without an examined
+         * item reports NOTHING_EXAMINED with a warning, never a plain "no changes" (`indexing-run.md`, the notes below the diagrams).
          */
         fun afterReading(
             sourceId: SourceId,
-            rangeExamined: IndexWindow,
+            rangeExamined: IndexWindow?,
             itemsExamined: Long,
             factsByKind: Map<EntityKind, Long>,
         ): SourceSummary =

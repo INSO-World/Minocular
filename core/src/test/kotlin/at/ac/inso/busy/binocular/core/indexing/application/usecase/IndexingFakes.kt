@@ -46,21 +46,64 @@ import at.ac.inso.busy.binocular.core.vcs.domain.Blob
 import at.ac.inso.busy.binocular.core.vcs.domain.Commit
 import at.ac.inso.busy.binocular.core.vcs.domain.CommitStub
 import at.ac.inso.busy.binocular.core.vcs.domain.Ref
+import java.time.Clock
+import java.time.Duration
 import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 // Fakes of the outbound ports that an Indexing Run calls while it reads. Each fake writes each call into one shared list of
-// calls, such as "append" or "walk backend-git main", so that a test can check the order of the calls across the ports.
+// calls, such as "append" or "walk backend-git main", so that a test can check the order of the calls across the ports. Each
+// fake accepts calls from several threads in parallel (`ports.md`, section "Decisions this view fixes"), so that a test can run
+// the use case on an Executor of real threads.
 
 private const val NOT_USED = "an Indexing Run does not call this operation while it reads"
 
+/** A list that accepts calls from several threads in parallel. */
+fun <T> concurrentList(): MutableList<T> = Collections.synchronizedList(mutableListOf())
+
+/** A Clock that only the test moves forward (`core/README.md`, rule 5); each read returns the point in time of the last move. */
+class MutableClock(
+    start: Instant,
+) : Clock() {
+    private val now = AtomicReference(start)
+
+    fun advance(duration: Duration) {
+        now.updateAndGet { it.plus(duration) }
+    }
+
+    override fun instant(): Instant = now.get()
+
+    override fun getZone(): ZoneId = ZoneOffset.UTC
+
+    override fun withZone(zone: ZoneId?): Clock = this
+}
+
 /** A sequence of batches that yields the result of one step for each batch, and records whether `core` closed the sequence. */
 class FakeBatches<T>(
-    private val steps: List<() -> CallResult<T>>,
+    private val steps: Sequence<() -> CallResult<T>>,
 ) : BatchSequence<T> {
+    constructor(steps: List<() -> CallResult<T>>) : this(steps.asSequence())
+
+    @Volatile
     var closed = false
         private set
 
-    override fun iterator(): Iterator<CallResult<T>> = steps.asSequence().map { it() }.iterator()
+    private val taken = AtomicInteger()
+
+    /** The number of steps that `core` took, that is, the number of batches that `core` asked the sequence for. */
+    val stepsTaken: Int get() = taken.get()
+
+    override fun iterator(): Iterator<CallResult<T>> =
+        steps
+            .map {
+                taken.incrementAndGet()
+                it()
+            }.iterator()
 
     override fun close() {
         closed = true
@@ -78,8 +121,14 @@ data class Read(
     val window: IndexWindow,
 )
 
+/**
+ * A RunRegistry of one Project that holds the Run lease of the active Indexing Run. A later begin of another Indexing Run marks
+ * the run Interrupted only when the Run lease has expired ([laterBegin]); from then on, each update of the run snapshot answers
+ * LEASE_LOST and each finish throws (`ports.md`, row `RunRegistry`; ADR 0002, amendment "lost Run lease").
+ */
 class FakeRunRegistry(
     private val calls: MutableList<String>,
+    private val clock: Clock,
 ) : RunRegistry {
     /** The arguments of one begin of an Indexing Run. */
     data class Begin(
@@ -91,10 +140,44 @@ class FakeRunRegistry(
         val lease: RunLease,
     )
 
-    var answer: RunBegin = RunStart.Started(IndexingRunId("R7"))
-    val begins = mutableListOf<Begin>()
-    val snapshots = mutableListOf<RunSnapshot>()
-    val summaries = mutableListOf<RunSummary>()
+    /** The id of the Indexing Run that the next begin starts. */
+    var runId = IndexingRunId("R7")
+
+    /** The stored Index window of the Project. A begin of a start without an Index window answers this Index window. */
+    var storedWindow: IndexWindow = IndexWindow.AllHistory
+
+    /** An answer of the begin that replaces `Started`, such as `AlreadyActive`. */
+    var answer: RunBegin? = null
+
+    /** Runs at the start of each update of the run snapshot, on the thread of the update. */
+    @Volatile
+    var onUpdate: (RunSnapshot) -> Unit = {}
+
+    /** Thrown by each finish, when set. */
+    @Volatile
+    var finishFailure: Throwable? = null
+
+    /** True once a later begin marked the run Interrupted. */
+    @Volatile
+    var interrupted = false
+
+    val begins = concurrentList<Begin>()
+    val snapshots = concurrentList<RunSnapshot>()
+    val leases = concurrentList<RunLease>()
+    val summaries = concurrentList<RunSummary>()
+
+    /** The largest number of updates of the run snapshot that ran at the same time. */
+    val maxParallelUpdates = AtomicInteger()
+    private val parallelUpdates = AtomicInteger()
+
+    @Volatile
+    private var lease: RunLease? = null
+
+    /** A later begin of another Indexing Run of the Project at the current time of the Clock. Returns whether the run is Interrupted. */
+    fun laterBegin(): Boolean {
+        if (!checkNotNull(lease).until.isAfter(clock.instant())) interrupted = true
+        return interrupted
+    }
 
     override fun beginIndexingRun(
         projectId: ProjectId,
@@ -106,20 +189,32 @@ class FakeRunRegistry(
     ): RunBegin {
         calls += "begin"
         begins += Begin(projectId, kinds, mode, window, resetCode, lease)
-        return answer
+        this.lease = lease
+        return answer ?: RunStart.Started(runId, window ?: storedWindow)
     }
 
     override fun updateSnapshot(
         snapshot: RunSnapshot,
         lease: RunLease,
     ): RunControl {
-        calls += "snapshot"
-        snapshots += snapshot
-        return RunControl.CONTINUE
+        maxParallelUpdates.accumulateAndGet(parallelUpdates.incrementAndGet(), ::maxOf)
+        try {
+            calls += "snapshot"
+            onUpdate(snapshot)
+            if (interrupted) return RunControl.LEASE_LOST
+            snapshots += snapshot
+            leases += lease
+            this.lease = lease
+            return RunControl.CONTINUE
+        } finally {
+            parallelUpdates.decrementAndGet()
+        }
     }
 
     override fun finishIndexingRun(summary: RunSummary) {
         calls += "finish"
+        check(!interrupted) { "Indexing Run ${summary.runId.value} is not active any more" }
+        finishFailure?.let { throw it }
         summaries += summary
     }
 
@@ -139,19 +234,50 @@ class FakeRunRegistry(
     ): Unit = error(NOT_USED)
 }
 
+/** The Source of a batch: the Source of its first Fact, or else the Source of its Checkpoint. */
+fun FactBatch.sourceId(): SourceId? = facts.firstOrNull()?.source?.sourceId ?: checkpoint?.sourceId
+
+/**
+ * A FactLog that throws at an append, and stores nothing, when [active] says that the Indexing Run is not the active Indexing Run
+ * of its Project any more (ADR 0002, amendment "lost Run lease").
+ */
 class FakeFactLog(
     private val calls: MutableList<String>,
+    private val active: () -> Boolean = { true },
 ) : FactLog {
-    val appended = mutableListOf<FactBatch>()
-    val runIds = mutableListOf<IndexingRunId>()
+    val appended = concurrentList<FactBatch>()
+    val runIds = concurrentList<IndexingRunId>()
+
+    /** Runs at the start of each append, on the thread of the append: it may wait, move the Clock or throw. */
+    @Volatile
+    var onAppend: (FactBatch) -> Unit = {}
+
+    /** The largest number of appends that ran at the same time. */
+    val maxParallelAppends = AtomicInteger()
+    private val parallelAppends = AtomicInteger()
+    private val appendsBySource = ConcurrentHashMap<SourceId, AtomicInteger>()
+
+    /** The number of stored appends of the Source. */
+    fun appends(sourceId: SourceId): Int = appendsBySource[sourceId]?.get() ?: 0
+
+    /** The number of stored appends of each Source, at the moment of the call. */
+    fun appendCounts(): Map<SourceId, Int> = appendsBySource.mapValues { it.value.get() }
 
     override fun append(
         batch: FactBatch,
         runId: IndexingRunId,
     ) {
-        calls += "append"
-        appended += batch
-        runIds += runId
+        maxParallelAppends.accumulateAndGet(parallelAppends.incrementAndGet(), ::maxOf)
+        try {
+            onAppend(batch)
+            check(active()) { "Indexing Run ${runId.value} is not the active Indexing Run of its Project any more" }
+            calls += "append"
+            appended += batch
+            runIds += runId
+            batch.sourceId()?.let { appendsBySource.computeIfAbsent(it) { AtomicInteger() }.incrementAndGet() }
+        } finally {
+            parallelAppends.decrementAndGet()
+        }
     }
 
     override fun blobs(
@@ -199,9 +325,9 @@ class FakeFactLog(
 class FakeVcsSource(
     private val calls: MutableList<String>,
 ) : VcsSource {
-    val refs = mutableMapOf<SourceId, CallResult<List<RefHead>>>()
-    val walks = mutableMapOf<Ref.Key, FakeBatches<VcsBatch>>()
-    val reads = mutableListOf<Read>()
+    val refs = ConcurrentHashMap<SourceId, CallResult<List<RefHead>>>()
+    val walks = ConcurrentHashMap<Ref.Key, FakeBatches<VcsBatch>>()
+    val reads = concurrentList<Read>()
 
     override fun refs(source: Source): CallResult<List<RefHead>> {
         calls += "refs ${source.id.value}"
@@ -226,8 +352,8 @@ class FakeVcsSource(
 class FakeItsSource(
     private val calls: MutableList<String>,
 ) : ItsSource {
-    val sequences = mutableMapOf<SourceId, FakeBatches<ItemBatch>>()
-    val reads = mutableListOf<Read>()
+    val sequences = ConcurrentHashMap<SourceId, FakeBatches<ItemBatch>>()
+    val reads = concurrentList<Read>()
 
     override fun read(
         source: Source,
@@ -246,8 +372,8 @@ class FakeItsSource(
 class FakeCiSource(
     private val calls: MutableList<String>,
 ) : CiSource {
-    val sequences = mutableMapOf<SourceId, FakeBatches<ItemBatch>>()
-    val reads = mutableListOf<Read>()
+    val sequences = ConcurrentHashMap<SourceId, FakeBatches<ItemBatch>>()
+    val reads = concurrentList<Read>()
 
     override fun read(
         source: Source,

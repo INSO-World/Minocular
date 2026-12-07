@@ -25,9 +25,14 @@ value class SelectedSourceKinds(
  * (`use-cases.md`, row "Start an Indexing Run").
  */
 sealed interface RunStart {
-    /** The run began. */
+    /**
+     * The run began. [window] is the Index window that the run reads, which the store sets in the begin: the requested Index
+     * window, or, when the start names none, the stored Index window of the Project, which is all history for a Project without
+     * data (ADR 0005; `ports.md`, row `RunRegistry`).
+     */
     data class Started(
         val runId: IndexingRunId,
+        val window: IndexWindow,
     ) : RunBegin
 
     /** The ProjectCatalog holds no Project with the id, so `core` called no begin, and no Indexing Run began. */

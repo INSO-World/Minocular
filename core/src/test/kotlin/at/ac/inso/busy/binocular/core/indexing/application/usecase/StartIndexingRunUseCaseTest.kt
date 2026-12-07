@@ -52,12 +52,12 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
-import java.time.Clock
+import java.time.Duration
 import java.time.Instant
-import java.time.ZoneOffset
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -67,16 +67,17 @@ import kotlin.test.assertTrue
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class StartIndexingRunUseCaseTest {
-    private val calls = mutableListOf<String>()
-    private val registry = FakeRunRegistry(calls)
-    private val factLog = FakeFactLog(calls)
+    private val calls = concurrentList<String>()
+
+    // The Clock reads below the millisecond; `core` truncates every point in time to milliseconds (`core/README.md`, rule 6).
+    private val clock = MutableClock(Instant.parse("2026-12-04T10:00:00.123456Z"))
+    private val startedAt = Instant.parse("2026-12-04T10:00:00.123Z")
+
+    private val registry = FakeRunRegistry(calls, clock)
+    private val factLog = FakeFactLog(calls) { !registry.interrupted }
     private val vcs = FakeVcsSource(calls)
     private val its = FakeItsSource(calls)
     private val ci = FakeCiSource(calls)
-
-    // The Clock reads below the millisecond; `core` truncates every point in time to milliseconds (`core/README.md`, rule 6).
-    private val clock = Clock.fixed(Instant.parse("2026-12-04T10:00:00.123456Z"), ZoneOffset.UTC)
-    private val startedAt = Instant.parse("2026-12-04T10:00:00.123Z")
 
     private val projectId = ProjectId("P")
     private val runId = IndexingRunId("R7")
@@ -168,7 +169,7 @@ class StartIndexingRunUseCaseTest {
         runTest {
             givenEachSourceHoldsOneItem()
 
-            assertEquals(RunStart.Started(runId), start())
+            assertEquals(RunStart.Started(runId, IndexWindow.AllHistory), start())
             assertEquals(listOf("begin"), calls)
 
             advanceUntilIdle()
@@ -325,32 +326,127 @@ class StartIndexingRunUseCaseTest {
         }
 
     @Test
-    fun `a Walk that fails after batch 1 of 3 leaves the Checkpoint of its Ref unchanged`() {
-        // `indexing.md`, invariant 6. Until `core` reacts to a Call outcome (`indexing.md`, section "Reaction to a Call outcome"),
-        // the Call outcome stops the run with an exception, which ends in the uncaught-exception handler (ADR 0007, amendment of
-        // 2026-11-30), so runTest throws the exception at its end.
+    fun `a Call outcome after batch 1 of 3 ends the run as Failed with a warning and keeps the Checkpoint of the Ref`() =
+        runTest {
+            // `indexing.md`, invariant 6, and section "Reaction to a Call outcome". Until `core` reacts to each Call outcome as that
+            // section states, every Call outcome ends the run as Failed. A Call outcome is no exception (ADR 0007, row 2), so runTest
+            // ends without an exception.
+            project = Project(projectId, listOf(backendGit))
+            givenOneRef()
+            val walk =
+                FakeBatches(
+                    listOf(
+                        { CallResult.Success(vcsBatch(listOf(commitB))) },
+                        { CallResult.Failure(CallOutcome.Unavailable) },
+                        { CallResult.Success(vcsBatch(listOf(commitA))) },
+                    ),
+                )
+            vcs.walks[main] = walk
+
+            start(SelectedSourceKinds(setOf(SourceKind.VCS)))
+            advanceUntilIdle()
+
+            assertEquals(listOf(listOf(fact(backendGit, commitB))), factLog.appended.map { it.facts })
+            assertEquals(listOf(null), factLog.appended.map { it.checkpoint })
+            val reason = "Source backend-git answered with the Call outcome Unavailable, which ends the Indexing Run"
+            assertEquals(listOf("snapshot", "finish"), calls.takeLast(2))
+            assertEquals(listOf(reason), registry.snapshots.last().warnings)
+            val summary = registry.summaries.single()
+            assertEquals(RunEnd.FAILED, summary.end)
+            assertEquals(reason, summary.failureReason)
+            assertEquals(
+                listOf(SourceSummary(backendGit.id, null, 1, mapOf(EntityKind.COMMIT to 1L), SourceOutcome.CHANGES, emptyList())),
+                summary.sources,
+            )
+            assertEquals(setOf(SourceKind.VCS), summary.kindsNotRead)
+            assertEquals(2, walk.stepsTaken)
+            assertTrue(walk.closed)
+        }
+
+    @Test
+    fun `a Call outcome of one Source stops each other Source at its next boundary between two batches`() =
+        runTest {
+            // `indexing.md`, section "Reaction to a Call outcome", the example: web-issues answers Unauthorized while backend-git walks
+            // main. On the single thread of the StandardTestDispatcher, backend-git stores batch 1 and then waits for its turn.
+            project = Project(projectId, listOf(backendGit, webIssues))
+            givenOneRef()
+            val walk = batches(vcsBatch(listOf(commitB)), vcsBatch(listOf(commitA)), vcsBatch(listOf(commitC)))
+            vcs.walks[main] = walk
+            val issues = FakeBatches<ItemBatch>(listOf({ CallResult.Failure(CallOutcome.Unauthorized) }))
+            its.sequences[webIssues.id] = issues
+
+            start(SelectedSourceKinds(setOf(SourceKind.VCS, SourceKind.ITS)))
+            advanceUntilIdle()
+
+            assertEquals(listOf(listOf(fact(backendGit, commitB))), factLog.appended.map { it.facts })
+            val reason = "Source web-issues answered with the Call outcome Unauthorized, which ends the Indexing Run"
+            val warningUpdate = calls.indices.first { calls[it] == "snapshot" && reason in snapshotOfCall(it).warnings }
+            assertTrue(warningUpdate < calls.indexOf("finish"))
+            val summary = registry.summaries.single()
+            assertEquals(RunEnd.FAILED, summary.end)
+            assertEquals(reason, summary.failureReason)
+            val noItem = listOf("Source web-issues: the Indexing Run examined no item")
+            assertEquals(
+                listOf(
+                    SourceSummary(backendGit.id, null, 1, mapOf(EntityKind.COMMIT to 1L), SourceOutcome.CHANGES, emptyList()),
+                    SourceSummary(webIssues.id, null, 0, emptyMap(), SourceOutcome.NOTHING_EXAMINED, noItem),
+                ),
+                summary.sources,
+            )
+            assertEquals(setOf(SourceKind.VCS, SourceKind.ITS), summary.kindsNotRead)
+            assertEquals(1, walk.stepsTaken)
+            assertTrue(walk.closed)
+            assertTrue(issues.closed)
+        }
+
+    @Test
+    fun `an exception of a port ends the run as Failed with the reason, and core throws the exception again`() {
+        // ADR 0007, row 3. The exception ends in the uncaught-exception handler (ADR 0007, amendment of 2026-11-30), so runTest throws
+        // the exception at its end.
+        val walk = batches(vcsBatch(listOf(commitB)), vcsBatch(listOf(commitA)), vcsBatch(listOf(commitC)))
         val error =
             assertFailsWith<IllegalStateException> {
                 runTest {
                     project = Project(projectId, listOf(backendGit))
                     givenOneRef()
-                    vcs.walks[main] =
-                        FakeBatches(
-                            listOf(
-                                { CallResult.Success(vcsBatch(listOf(commitB))) },
-                                { CallResult.Failure(CallOutcome.Unavailable) },
-                                { CallResult.Success(vcsBatch(listOf(commitA))) },
-                            ),
-                        )
+                    vcs.walks[main] = walk
+                    factLog.onAppend = { if (factLog.appended.size == 1) throw IllegalStateException("disk full") }
 
-                    start()
+                    start(SelectedSourceKinds(setOf(SourceKind.VCS)))
                     advanceUntilIdle()
 
-                    assertEquals(listOf(listOf(fact(backendGit, commitB))), factLog.appended.map { it.facts })
-                    assertEquals(listOf(null), factLog.appended.map { it.checkpoint })
+                    assertEquals(1, factLog.appended.size)
+                    val summary = registry.summaries.single()
+                    assertEquals(RunEnd.FAILED, summary.end)
+                    assertEquals("java.lang.IllegalStateException: disk full", summary.failureReason)
+                    assertEquals(SourceKind.VCS, summary.kindsNotRead.single())
                 }
             }
-        assertTrue("Unavailable" in error.message.orEmpty(), error.message)
+        assertEquals("disk full", error.message)
+        assertEquals(2, walk.stepsTaken)
+        assertTrue(walk.closed)
+    }
+
+    @Test
+    fun `when the finish of a failed run fails as well, core throws the first exception`() {
+        val error =
+            assertFailsWith<IllegalStateException> {
+                runTest {
+                    project = Project(projectId, listOf(backendGit))
+                    givenOneRef()
+                    vcs.walks[main] = batches(vcsBatch(listOf(commitB)))
+                    factLog.onAppend = { throw IllegalStateException("disk full") }
+                    registry.finishFailure = IllegalStateException("connection lost")
+
+                    start(SelectedSourceKinds(setOf(SourceKind.VCS)))
+                    advanceUntilIdle()
+
+                    assertEquals("finish", calls.last())
+                    assertEquals(emptyList(), registry.summaries)
+                }
+            }
+        assertEquals("disk full", error.message)
+        assertTrue(error.suppressedOfChain().any { it.message == "connection lost" }, error.stackTraceToString())
     }
 
     @Test
@@ -365,21 +461,21 @@ class StartIndexingRunUseCaseTest {
                     val vcsOnly = SelectedSourceKinds(setOf(SourceKind.VCS))
                     val useCase = useCase()
 
-                    vcs.walks[main] = FakeBatches<VcsBatch>(listOf({ CallResult.Failure(CallOutcome.Unavailable) }))
+                    vcs.walks[main] = FakeBatches<VcsBatch>(listOf({ throw IllegalStateException("the Walk of main broke") }))
                     useCase.start(projectId, vcsOnly, RunMode.FULL, null, null)
                     advanceUntilIdle()
 
                     val r8 = IndexingRunId("R8")
-                    registry.answer = RunStart.Started(r8)
+                    registry.runId = r8
                     vcs.walks[main] = batches(vcsBatch(listOf(commitB)))
                     useCase.start(projectId, vcsOnly, RunMode.FULL, null, null)
                     advanceUntilIdle()
 
                     assertEquals(listOf(r8, r8), factLog.runIds)
-                    assertEquals(listOf(r8), registry.summaries.map { it.runId })
+                    assertEquals(listOf(runId to RunEnd.FAILED, r8 to RunEnd.COMPLETED), registry.summaries.map { it.runId to it.end })
                 }
             }
-        assertTrue("Unavailable" in error.message.orEmpty(), error.message)
+        assertEquals("the Walk of main broke", error.message)
     }
 
     @Test
@@ -426,22 +522,36 @@ class StartIndexingRunUseCaseTest {
         }
 
     @Test
-    fun `every read covers all history when the start names no Index window`() =
+    fun `a start without an Index window reads the stored Index window of the Project, which the begin answers`() =
         runTest {
+            // ADR 0005: "No window flag means the stored window". The store knows the stored Index window and answers it in the begin.
+            val stored = IndexWindow.Range(Instant.parse("2024-01-01T00:00:00Z"), null)
+            registry.storedWindow = stored
             givenEachSourceHoldsOneItem()
 
-            start()
+            start(window = null)
             advanceUntilIdle()
 
-            val allHistory = List(4) { IndexWindow.AllHistory }
-            assertEquals(allHistory, (its.reads + vcs.reads + ci.reads).map { it.window })
+            assertNull(registry.begins.single().window)
+            assertEquals(List(4) { stored }, (its.reads + vcs.reads + ci.reads).map { it.window })
             assertEquals(
-                allHistory,
+                List(4) { stored },
                 registry.summaries
                     .single()
                     .sources
                     .map { it.rangeExamined }
             )
+        }
+
+    @Test
+    fun `a start without an Index window of a Project without data reads all history`() =
+        runTest {
+            givenEachSourceHoldsOneItem()
+
+            start(window = null)
+            advanceUntilIdle()
+
+            assertEquals(List(4) { IndexWindow.AllHistory }, (its.reads + vcs.reads + ci.reads).map { it.window })
         }
 
     @Test
@@ -453,6 +563,7 @@ class StartIndexingRunUseCaseTest {
             start(window = window)
             advanceUntilIdle()
 
+            assertEquals(window, registry.begins.single().window)
             assertEquals(setOf(window), (its.reads + vcs.reads + ci.reads).map { it.window }.toSet())
             assertEquals(
                 setOf(window),
@@ -654,4 +765,177 @@ class StartIndexingRunUseCaseTest {
 
             assertEquals(listOf(true, true, true, true), sequences.map { it.closed })
         }
+
+    // The Run lease: `CONTEXT.md`, Run lease; ADR 0002, amendment "lost Run lease".
+
+    private fun leaseRenewedAfter(duration: Duration): RunLease =
+        RunLease(startedAt.plus(duration), startedAt.plus(duration).plus(Duration.ofMinutes(2)))
+
+    /** A batch of web-issues with one Issue, which the Provider answers once the Clock has moved by the duration. */
+    private fun issueAfter(
+        duration: Duration,
+        item: String,
+        whenAnswered: () -> Unit = {},
+    ): () -> CallResult<ItemBatch> =
+        {
+            clock.advance(duration)
+            whenAnswered()
+            CallResult.Success(itemBatch(webIssues, EntityKind.ISSUE, item))
+        }
+
+    @Test
+    fun `the run renews its Run lease once 30 s have passed since the last renewal, each time until 2 min after the renewal`() =
+        runTest {
+            project = Project(projectId, listOf(webIssues))
+            its.sequences[webIssues.id] =
+                FakeBatches(
+                    listOf(
+                        issueAfter(Duration.ofSeconds(20), "#1"),
+                        issueAfter(Duration.ofSeconds(10), "#2"),
+                        issueAfter(Duration.ofMillis(29_999), "#3"),
+                        issueAfter(Duration.ofMillis(1), "#4"),
+                    ),
+                )
+
+            start(SelectedSourceKinds(setOf(SourceKind.ITS)))
+            advanceUntilIdle()
+
+            // The updates: ITS waiting at 0 s, ITS reading at 0 s, the batches at 20 s, 30 s, 59.999 s and 60 s, and ITS done at 60 s.
+            val first = leaseRenewedAfter(Duration.ZERO)
+            val second = leaseRenewedAfter(Duration.ofSeconds(30))
+            val third = leaseRenewedAfter(Duration.ofSeconds(60))
+            assertEquals(first, registry.begins.single().lease)
+            assertEquals(listOf(first, first, first, second, second, third, third), registry.leases)
+        }
+
+    @Test
+    fun `a batch of 90 s after an update without a renewal keeps the Run lease, so no later begin takes the Project`() =
+        runTest {
+            // `CONTEXT.md`, Run lease: the update after batch 1, at 29.999 s, does not renew the Run lease that ends at 120 s. Batch 2
+            // takes 90 s and ends at 119.999 s, 1 ms before the Run lease ends. The test below with a batch of 90.001 s is the other
+            // side of the bound.
+            project = Project(projectId, listOf(webIssues))
+            its.sequences[webIssues.id] =
+                FakeBatches(
+                    listOf(
+                        issueAfter(Duration.ofMillis(29_999), "#1"),
+                        issueAfter(Duration.ofSeconds(90), "#2") { assertFalse(registry.laterBegin()) },
+                    ),
+                )
+
+            start(SelectedSourceKinds(setOf(SourceKind.ITS)))
+            advanceUntilIdle()
+
+            assertFalse(registry.interrupted)
+            assertEquals(RunEnd.COMPLETED, registry.summaries.single().end)
+            assertEquals(2, factLog.appended.size)
+            assertEquals(leaseRenewedAfter(Duration.ofMillis(119_999)), registry.leases.last())
+        }
+
+    @Test
+    fun `a Run lease that expired without a later begin is renewed at the next update, and the run goes on`() =
+        runTest {
+            // ADR 0002, amendment "lost Run lease": only a later begin takes the Project from a run whose Run lease has expired.
+            project = Project(projectId, listOf(webIssues))
+            its.sequences[webIssues.id] =
+                FakeBatches(listOf(issueAfter(Duration.ofMinutes(3), "#1"), issueAfter(Duration.ofSeconds(1), "#2")))
+
+            start(SelectedSourceKinds(setOf(SourceKind.ITS)))
+            advanceUntilIdle()
+
+            assertEquals(leaseRenewedAfter(Duration.ofMinutes(3)), registry.leases.last())
+            assertEquals(RunEnd.COMPLETED, registry.summaries.single().end)
+            assertEquals(2, factLog.appended.size)
+        }
+
+    @Test
+    fun `when an update answers that the Run lease is lost, the run stops at once, appends nothing more and finishes nothing`() =
+        runTest {
+            // The Run lease of R7 expires while backend-git stores batch 1, and a later begin of another Indexing Run marks R7
+            // Interrupted before the update of the run snapshot that follows the append. web-issues has not started yet.
+            project = Project(projectId, listOf(backendGit, webIssues))
+            givenOneRef()
+            val walk = batches(vcsBatch(listOf(commitB)), vcsBatch(listOf(commitA)))
+            vcs.walks[main] = walk
+            its.sequences[webIssues.id] = batches(itemBatch(webIssues, EntityKind.ISSUE, "#1"))
+            registry.onUpdate = {
+                if (factLog.appended.size == 1 && !registry.interrupted) {
+                    clock.advance(Duration.ofMinutes(3))
+                    assertTrue(registry.laterBegin())
+                }
+            }
+
+            start(SelectedSourceKinds(setOf(SourceKind.VCS, SourceKind.ITS)))
+            advanceUntilIdle()
+
+            assertEquals(listOf(listOf(fact(backendGit, commitB))), factLog.appended.map { it.facts })
+            assertEquals(listOf("walk backend-git main"), reads)
+            assertTrue("finish" !in calls, calls.toString())
+            assertEquals(1, walk.stepsTaken)
+            assertTrue(walk.closed)
+        }
+
+    @Test
+    fun `when a later begin takes the Project while a Source reads a batch, the store rejects the append and core throws the rejection`() {
+        // ADR 0002, amendment "lost Run lease", the example: batch 2 of web-issues takes 3 min, so the Run lease of R7 expires, and a
+        // later begin marks R7 Interrupted. FactLog throws at the append, and RunRegistry throws at the finish.
+        val issues =
+            FakeBatches(
+                listOf(
+                    issueAfter(Duration.ofSeconds(1), "#1"),
+                    issueAfter(Duration.ofMinutes(3), "#2") { assertTrue(registry.laterBegin()) },
+                    issueAfter(Duration.ofSeconds(1), "#3"),
+                ),
+            )
+        val error =
+            assertFailsWith<IllegalStateException> {
+                runTest {
+                    project = Project(projectId, listOf(webIssues))
+                    its.sequences[webIssues.id] = issues
+
+                    start(SelectedSourceKinds(setOf(SourceKind.ITS)))
+                    advanceUntilIdle()
+
+                    assertEquals(1, factLog.appended.size)
+                    assertEquals("finish", calls.last())
+                    assertEquals(emptyList(), registry.summaries)
+                }
+            }
+        assertEquals("Indexing Run R7 is not the active Indexing Run of its Project any more", error.message)
+        assertTrue(error.suppressedOfChain().any { it.message == "Indexing Run R7 is not active any more" }, error.stackTraceToString())
+        assertEquals(2, issues.stepsTaken)
+        assertTrue(issues.closed)
+    }
+
+    @Test
+    fun `a batch that takes more than 90 s after an update without a renewal lets the Run lease expire`() {
+        // `CONTEXT.md`, Run lease: the update after batch 1, at 29.999 s, does not renew the Run lease that ends at 120 s. Batch 2
+        // takes 90.001 s, so a later begin at 120 s takes the Project.
+        val error =
+            assertFailsWith<IllegalStateException> {
+                runTest {
+                    project = Project(projectId, listOf(webIssues))
+                    its.sequences[webIssues.id] =
+                        FakeBatches(
+                            listOf(
+                                issueAfter(Duration.ofMillis(29_999), "#1"),
+                                issueAfter(Duration.ofMillis(90_001), "#2") { assertTrue(registry.laterBegin()) },
+                            ),
+                        )
+
+                    start(SelectedSourceKinds(setOf(SourceKind.ITS)))
+                    advanceUntilIdle()
+
+                    assertEquals(1, factLog.appended.size)
+                    assertEquals(leaseRenewedAfter(Duration.ZERO), registry.leases.last())
+                }
+            }
+        assertEquals("Indexing Run R7 is not the active Indexing Run of its Project any more", error.message)
+    }
 }
+
+/** The suppressed exceptions of the exception and of each cause: a coroutine may throw a copy that has the exception as its cause. */
+private fun Throwable.suppressedOfChain(): List<Throwable> =
+    generateSequence(this) {
+        it.cause
+    }.flatMap { it.suppressed.asSequence() }.toList()

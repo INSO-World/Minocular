@@ -21,7 +21,7 @@ sequenceDiagram
         C-->>D: rejected, with the id of the active run
     else WindowMismatch
         C-->>D: rejected, with the stored and the requested window, what a Reset would delete, and a Reset code
-    else Started
+    else Started, with the Index window of the run: the requested Index window, or else the stored Index window of the Project
         C-->>D: run id
     end
 
@@ -124,6 +124,9 @@ Notes on steps that the diagram cannot show:
 - For a VCS Source, a Ref's Checkpoint is written only after the whole Walk of the Ref is loaded. Earlier batches append Facts, Commit stubs and Blobs, and no Checkpoint.
 - The Walks of the Refs of one VCS Source run one after another, inside the read of the VCS Source ([`indexing.md`](./domains/indexing.md), section "Reading the Sources", rule 1).
 - When the Call outcome of one Source ends the Indexing Run as Failed, `core` records a warning in the run snapshot at once, stops the read of every other Source at its next boundary between two batches, and then finishes the Indexing Run as Failed ([`indexing.md`](./domains/indexing.md), section "Reaction to a Call outcome").
+- When a port throws while a Source reads, `core` stops the read of every other Source at its next boundary between two batches, finishes the Indexing Run as Failed with the exception as the reason of the failure, and throws the exception again. When the finish throws as well, `core` throws the exception of the port ([ADR 0007](../adr/0007-error-model.md), row 3).
+- Decision (Product Owner, 2026-12-07, issue #7): the Run summary of a failed Indexing Run names each Source that `core` started, in the start order, with the items examined and the Facts by kind up to the moment when `core` stopped the read of the Source. A Source that `core` did not read to its end has no range examined, and its Source kind is a Source kind that the Indexing Run did not read. Example: the ITS Source `web-issues` answers Unauthorized after the VCS Source `backend-git` stored 1 batch of the Ref `main`. The Run summary names `backend-git` with 1 item examined and no range examined, and names VCS and ITS as not read.
+- When the answer to an update of the run snapshot says that the Run lease is lost, `core` stops the read of every Source before the next append of the Source, appends nothing more and finishes nothing ([ADR 0002](../adr/0002-append-only-facts-with-core-projections.md), amendment "lost Run lease"). An append that a Source began before the answer can still end.
 - When the answer to an update of the run snapshot says that a Cancellation is recorded, `core` stops the Indexing Run at the next checkpoint-safe boundary and finishes the Indexing Run as Cancelled ([ADR 0002](../adr/0002-append-only-facts-with-core-projections.md), amendment "Blob content and Cancellation").
 - `RunRegistry` marks an active Indexing Run of the Project as Interrupted only when the Run lease of the active Indexing Run has expired (`CONTEXT.md`, Run lease).
 - A cancelled, failed or interrupted Indexing Run skips its Rebuild or stops its Rebuild between two chunks, and the next Rebuild covers the Facts of the Indexing Run ([`indexing.md`](./domains/indexing.md), section "Rebuild").
