@@ -22,7 +22,7 @@
 
 - Driving adapters call the inbound ports. `app` constructs the `UseCase` classes (rule 3 below).
 - `core` calls the outbound ports. The indexers and the stores implement them ([`ports.md`](../docs/architecture/ports.md)).
-- At compile scope, `core` depends only on Kotlin and on the JetBrains `annotations`. The Maven Enforcer rule `enforce-core-purity` in `core/pom.xml` also allows the library `kotlinx-coroutines-core` ([ADR 0009](../docs/adr/0009-tech-stack.md), decision 5). The first class of `core` that runs a coroutine adds `kotlinx-coroutines-core` to `core/pom.xml`. The rule bans every further compile dependency. A new compile dependency is a deliberate change. The pull request that adds the dependency must also update the rule and the ADR.
+- At compile scope, `core` depends only on Kotlin and on the JetBrains `annotations`. The Maven Enforcer rule `enforce-core-purity` in `core/pom.xml` also allows the library `kotlinx-coroutines-core` ([ADR 0009](../docs/adr/0009-tech-stack.md), decision 5). `core/pom.xml` declares `kotlinx-coroutines-core`, because `StartIndexingRunUseCase` runs each Indexing Run in a coroutine. The rule bans every further compile dependency. A new compile dependency is a deliberate change. The pull request that adds the dependency must also update the rule and the ADR.
 - Append-only Facts and the projections in `core` are the contract ([ADR 0002](../docs/adr/0002-append-only-facts-with-core-projections.md)).
 
 ```mermaid
@@ -30,14 +30,21 @@ flowchart TB
     subgraph area["one domain area, for example indexing"]
         usecase["application/usecase: StartIndexingRunUseCase"]
         inbound["application/port/inbound: StartIndexingRun"]
-        outbound["application/port/outbound: outbound ports"]
-        domain["domain: entities, values, results and rules"]
+        outbound["application/port/outbound:<br/>outbound ports,<br/>for example RunRegistry,<br/>FactLog, VcsSource,<br/>ItsSource and CiSource"]
+        domain["domain: entities, values,<br/>results and rules,<br/>for example RunSummary,<br/>SourceSummary, and<br/>KindSources, startOrder<br/>and countItems in Reading.kt"]
+    end
+    subgraph other["another domain area, for example project"]
+        catalog["application/port/outbound: ProjectCatalog"]
+        projectDomain["domain: Project and Source"]
     end
     usecase -->|implements| inbound
     usecase -->|calls| outbound
+    usecase -->|calls| catalog
     usecase --> domain
     inbound --> domain
     outbound --> domain
+    domain --> projectDomain
+    catalog --> projectDomain
 ```
 
 ## Where the code goes

@@ -1,16 +1,21 @@
 # Indexing run
 
-Granularity: one Indexing Run from a driving adapter, through `core`, to the indexers and the store. The ports are in [ports.md](./ports.md). Terms are defined in the root [CONTEXT.md](../../CONTEXT.md); the decisions behind this flow are in [ADR 0002](../adr/0002-append-only-facts-with-core-projections.md).
+Granularity: one Indexing Run from a driving adapter, through `core`, to the Project configuration in `app`, the indexers and the store. A name in parentheses at a step names the port, the class or the function of `core` that carries the step. The ports are in [ports.md](./ports.md). Terms are defined in the root [CONTEXT.md](../../CONTEXT.md); the decisions behind this flow are in [ADR 0002](../adr/0002-append-only-facts-with-core-projections.md).
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant D as Driving adapter (cli, command endpoint)
-    participant C as core (application layer)
+    participant C as core (application layer, StartIndexingRunUseCase)
+    participant P as app (outbound port ProjectCatalog)
     participant X as Indexer (outbound port)
     participant S as Store (outbound ports)
 
     D->>C: start run (project, Source kinds, run mode, optional Index window, optional Reset code)
+    C->>P: load the Project and its Sources (ProjectCatalog)
+    break ProjectCatalog holds no Project with the id
+        C-->>D: UnknownProject, with the id of the Project, and no run begins
+    end
     C->>S: begin run (one atomic call: check for an active Indexing Run or Rebuild of the Project whose Run lease holds, check the Index window, Reset if the code matches, claim)
     alt AlreadyActive
         C-->>D: rejected, with the id of the active run
@@ -26,15 +31,23 @@ sequenceDiagram
         C-->>D: Cancelling or NotActive
     end
 
-    loop each Source of the selected Source kinds
+    C->>C: order the Sources for the start: VCS, ITS, CI, and by Source id within one Source kind (startOrder, KindSources)
+    C->>S: update run snapshot (each selected Source kind waiting, a warning for each selected Source kind without a Source)
+    par each Source of the selected Source kinds: started in the start order, then read in parallel
+        C->>S: update run snapshot (the Source kind of the Source is reading)
         C->>S: load Checkpoint
-        C->>X: read changes since the Checkpoint or the Index window start, up to the Index window end
-        X-->>C: batch of Facts (provider data mapped to domain types), for a VCS Source with Commit stubs and Blobs
-        C->>S: read the latest Facts for the keys of the batch (FactLog)
-        C->>C: derive observed Facts
-        C->>S: append Facts, Commit stubs, Blobs and Checkpoint in one transaction
-        C->>S: update run snapshot (state, items read, Provider total), and renew the Run lease once 30 s have passed since the last renewal
-        S-->>C: continue, Cancellation recorded or Run lease lost
+        loop each batch of the Source
+            C->>X: read changes since the Checkpoint or the Index window start, up to the Index window end
+            X-->>C: batch of Facts (provider data mapped to domain types), for a VCS Source with Commit stubs and Blobs
+            C->>S: read the latest Facts for the keys of the batch (FactLog)
+            C->>C: derive observed Facts, and count the distinct items of the batch (countItems)
+            C->>S: append Facts, Commit stubs, Blobs and Checkpoint in one transaction
+            C->>S: update run snapshot (state, items read, Provider total), and renew the Run lease once 30 s have passed since the last renewal
+            S-->>C: continue, Cancellation recorded or Run lease lost
+            C->>C: boundary between two batches: every other Source reads, and the read of this Source stops here when the run stops
+        end
+        C->>C: account of the Source: items examined, Facts by kind, outcome and warnings (SourceSummary.afterReading)
+        C->>S: update run snapshot (the Source kind is done once its last Source is read, with its As-of time)
     end
 
     C->>S: read, page by page, the keys of the entities that the Facts after the Rebuild marker touched (FactLog)
@@ -47,7 +60,7 @@ sequenceDiagram
         S-->>C: continue, Cancellation recorded or Run lease lost
     end
 
-    C->>S: save run summary (range examined, Facts by kind, no-changes flag, warnings, Rebuild completed, failure reason of a failed run)
+    C->>S: save run summary (RunRegistry): per Source the range examined, items examined, Facts by kind, outcome and warnings,<br/>the Source kinds not read, Rebuild completed, failure reason of a failed run
 
     D->>C: get run status (the consumer polls)
     C->>S: read run snapshot
@@ -109,6 +122,8 @@ Scenarios that the contract tests of `RunRegistry` and the run flow must cover. 
 Notes on steps that the diagram cannot show:
 
 - For a VCS Source, a Ref's Checkpoint is written only after the whole Walk of the Ref is loaded. Earlier batches append Facts, Commit stubs and Blobs, and no Checkpoint.
+- The Walks of the Refs of one VCS Source run one after another, inside the read of the VCS Source ([`indexing.md`](./domains/indexing.md), section "Reading the Sources", rule 1).
+- When the Call outcome of one Source ends the Indexing Run as Failed, `core` records a warning in the run snapshot at once, stops the read of every other Source at its next boundary between two batches, and then finishes the Indexing Run as Failed ([`indexing.md`](./domains/indexing.md), section "Reaction to a Call outcome").
 - When the answer to an update of the run snapshot says that a Cancellation is recorded, `core` stops the Indexing Run at the next checkpoint-safe boundary and finishes the Indexing Run as Cancelled ([ADR 0002](../adr/0002-append-only-facts-with-core-projections.md), amendment "Blob content and Cancellation").
 - `RunRegistry` marks an active Indexing Run of the Project as Interrupted only when the Run lease of the active Indexing Run has expired (`CONTEXT.md`, Run lease).
 - A cancelled, failed or interrupted Indexing Run skips its Rebuild or stops its Rebuild between two chunks, and the next Rebuild covers the Facts of the Indexing Run ([`indexing.md`](./domains/indexing.md), section "Rebuild").

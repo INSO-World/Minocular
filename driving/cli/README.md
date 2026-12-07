@@ -47,6 +47,7 @@ Decision (Product Owner, 2026-12-02):
 
 - Each exit code maps to the outcome of a run or of the call. No exit code maps to a domain term.
 - "No changes" is an outcome of the Run summary, not a warning, and exits `0`.
+- Decision (Product Owner, 2026-12-07, issue #7): the outcome `UnknownProject` of `StartIndexingRun` exits `2` ([`use-cases.md`](../../docs/architecture/use-cases.md), row "Start an Indexing Run"). The CLI writes a warning to stderr that names the id of the Project. Example: `binocular index --project shop` writes `warning: the Project configuration holds no Project with the id shop`.
 
 ### Commands and flags
 
