@@ -92,6 +92,165 @@ class FactIdentityTest {
         assertNotEquals<Any>(identity(), "a fact identity")
     }
 
+    // The rows of `recording.md`, section "Fact identity": FactIdentity.of(fact) computes the identity from a Fact.
+
+    private val jiraS = aSourceRef("jira-its")
+    private val originV = aSourceRef("origin-git")
+    private val forkW = aSourceRef("fork-git")
+    private val shop123 = TestKey(EntityKind.ISSUE, "SHOP-123")
+    private val main = TestKey(EntityKind.BRANCH, "main")
+    private val status = CanonicalAttribute("status")
+    private val pointsAt = CanonicalAttribute("points at")
+
+    private fun fact(
+        source: SourceRef,
+        entity: EntityKey,
+        attribute: Attribute,
+        value: Value,
+        validFrom: String,
+        reportedOrObserved: ReportedOrObserved,
+        run: String,
+    ) = Fact(source, entity, attribute, value, Instant.parse(validFrom), reportedOrObserved, IndexingRunId(run))
+
+    private fun reported(statementId: String) = ReportedOrObserved.Reported(ProviderStatementId(statementId))
+
+    private fun inProgress(
+        validFrom: String,
+        statementId: String,
+        run: String,
+    ) = fact(jiraS, shop123, status, Value.Text("In Progress"), validFrom, reported(statementId), run)
+
+    private fun mainPointsAt(
+        hash: String,
+        validFrom: String,
+        run: String,
+    ) = fact(originV, main, pointsAt, Value.Reference(TestKey(EntityKind.COMMIT, hash)), validFrom, ReportedOrObserved.Observed(), run)
+
+    @Test
+    fun `row 1 - the fact identity of a fact holds the fields 1 to 3 and 5 to 7 and the digest of the value`() {
+        val identity = FactIdentity.of(inProgress("2026-11-03T09:12:00Z", "10023", "R7"))
+        assertEquals(jiraS, identity.source)
+        assertEquals(shop123, identity.entity)
+        assertEquals(status, identity.attribute)
+        assertEquals(ValueDigest.of(Value.Text("In Progress")), identity.valueDigest)
+        assertEquals(Instant.parse("2026-11-03T09:12:00Z"), identity.validFrom)
+        assertEquals(FactKind.REPORTED, identity.kind)
+        assertEquals(ProviderStatementId("10023"), identity.statementId)
+    }
+
+    @Test
+    fun `row 2 - a second indexing run that reads the same statement yields the same fact identity`() {
+        val first = FactIdentity.of(inProgress("2026-11-03T09:12:00Z", "10023", "R7"))
+        val again = FactIdentity.of(inProgress("2026-11-03T09:12:00Z", "10023", "R8"))
+        assertEquals(first, again)
+        assertEquals(first.hashCode(), again.hashCode())
+    }
+
+    @Test
+    fun `row 3 - the same value from another point in time and another statement yields another fact identity`() {
+        val first = FactIdentity.of(inProgress("2026-11-03T09:12:00Z", "10023", "R7"))
+        val later = FactIdentity.of(inProgress("2026-11-12T08:30:00Z", "10040", "R8"))
+        assertEquals(first.valueDigest, later.valueDigest)
+        assertNotEquals(first, later)
+    }
+
+    @Test
+    fun `row 4 - two statements that set one value at one point in time yield two fact identities`() {
+        val done = Value.Text("Done")
+        val automation = FactIdentity.of(fact(jiraS, shop123, status, done, "2026-11-25T09:00:00Z", reported("10050"), "R9"))
+        val alice = FactIdentity.of(fact(jiraS, shop123, status, done, "2026-11-25T09:00:00Z", reported("10051"), "R9"))
+        assertNotEquals(automation, alice)
+    }
+
+    @Test
+    fun `row 5 - an observed fact has a fact identity without the provider's own id`() {
+        val identity = FactIdentity.of(mainPointsAt("abc123", "2026-11-18T10:00:00Z", "R7"))
+        assertEquals(FactKind.OBSERVED, identity.kind)
+        assertNull(identity.statementId)
+        assertEquals(ValueDigest.of(Value.Reference(TestKey(EntityKind.COMMIT, "abc123"))), identity.valueDigest)
+    }
+
+    @Test
+    fun `a later observation of an unchanged value gets a fact identity of its own - row 6 needs invariant 9`() {
+        // Row 6 of `recording.md` appends nothing, but the Fact identity does not prove row 6: `core` derives no
+        // Observed fact for the value that the latest Fact holds (invariant 9, issue RUN-3). This test shows why the
+        // rule of invariant 9 is needed: the two observations differ only in the point in time.
+        val first = FactIdentity.of(mainPointsAt("abc123", "2026-11-18T10:00:00Z", "R7"))
+        val unchanged = FactIdentity.of(mainPointsAt("abc123", "2026-11-19T10:00:00Z", "R8"))
+        assertNotEquals(first, unchanged)
+        assertEquals(
+            identity(
+                source = first.source,
+                entity = first.entity,
+                attribute = first.attribute,
+                valueDigest = first.valueDigest,
+                validFrom = Instant.parse("2026-11-19T10:00:00Z"),
+                kind = FactKind.OBSERVED,
+                statementId = null,
+            ),
+            unchanged,
+        )
+    }
+
+    @Test
+    fun `row 7 - an observation of another value yields another value digest`() {
+        val first = FactIdentity.of(mainPointsAt("abc123", "2026-11-18T10:00:00Z", "R7"))
+        val forcePushed = FactIdentity.of(mainPointsAt("def456", "2026-11-20T10:00:00Z", "R9"))
+        assertNotEquals(first.valueDigest, forcePushed.valueDigest)
+        assertNotEquals(first, forcePushed)
+    }
+
+    @Test
+    fun `row 8 - one commit that two sources hold yields two fact identities that differ only in the source`() {
+        fun authorEmail(source: SourceRef) =
+            FactIdentity.of(
+                fact(
+                    source,
+                    TestKey(EntityKind.COMMIT, "abc123"),
+                    CanonicalAttribute("author email"),
+                    Value.Text("alice@example.org"),
+                    "2026-11-02T07:00:00.000Z",
+                    reported("abc123"),
+                    "R7",
+                ),
+            )
+        val origin = authorEmail(originV)
+        val fork = authorEmail(forkW)
+        assertNotEquals(origin, fork)
+        assertEquals(
+            identity(
+                source = forkW,
+                entity = origin.entity,
+                attribute = origin.attribute,
+                valueDigest = origin.valueDigest,
+                validFrom = origin.validFrom,
+                statementId = origin.statementId
+            ),
+            fork
+        )
+    }
+
+    @Test
+    fun `invariant 10 - a fact with the empty text and a fact with the absent value have two fact identities`() {
+        val empty =
+            FactIdentity.of(
+                fact(jiraS, shop123, CanonicalAttribute("body"), Value.Text(""), "2026-11-21T09:00:00Z", reported("10060"), "R9")
+            )
+        val absent =
+            FactIdentity.of(
+                fact(jiraS, shop123, CanonicalAttribute("body"), Value.Absent, "2026-11-21T09:00:00Z", reported("10060"), "R9")
+            )
+        assertNotEquals(empty, absent)
+    }
+
+    @Test
+    fun `the fact identity does not hold whether an observed fact is a baseline fact`() {
+        val observed = fact(originV, main, pointsAt, Value.Text("x"), "2026-11-18T10:00:00Z", ReportedOrObserved.Observed(), "R7")
+        val baseline =
+            fact(originV, main, pointsAt, Value.Text("x"), "2026-11-18T10:00:00Z", ReportedOrObserved.Observed(isBaseline = true), "R7")
+        assertEquals(FactIdentity.of(observed), FactIdentity.of(baseline))
+    }
+
     @Test
     fun `the text of a fact identity names every field`() {
         assertEquals(

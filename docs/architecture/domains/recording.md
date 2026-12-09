@@ -112,18 +112,24 @@ The value has one of six types: text, number, point in time, `yes` or `no`, a re
 
 ### Encoding a value for its digest
 
-Decision (Product Owner, 2026-12-02): the digest of the value in field 4 is SHA-256 over one type byte followed by the bytes for the value in the table below. `core` freezes the table for v1.0, because the digest is part of the Fact identity ([ADR 0002](../../adr/0002-append-only-facts-with-core-projections.md), amendment "concept review").
+Decision (Product Owner, 2026-12-02): the digest of the value in field 4 is SHA-256 over one type byte followed by the bytes for the value in the table below. `core` freezes the table for v1.0, because the digest is part of the Fact identity ([ADR 0002](../../adr/0002-append-only-facts-with-core-projections.md), amendment "concept review"). Decision (Product Owner, 2026-12-09, issue #6): the column "Type byte", the length before the name of the `EntityKind` in the row "Reference", and four rules of the rows "Number" and "Point in time": `core` writes the UTF-8 bytes of the decimal text, a number has no exponent, a number between -1 and 1 carries a `0` before the decimal point, and a point in time before 1970-01-01T00:00:00Z carries a leading `-`.
 
-| Type | Bytes after the type byte |
-|---|---|
-| Text | The UTF-8 bytes of the text, not normalised |
-| Number | The plain decimal text without a trailing zero and without a trailing decimal point, such as `5` for the value Jira states as `5.0` and `50` for the value Jira states as `50.0`; a negative number carries a leading `-`, such as `-4` |
-| Point in time | The milliseconds since 1970-01-01T00:00:00Z, as decimal text, such as `1764903120000` |
-| `yes` or `no` | One byte: `01` for `yes`, `00` for `no` |
-| Reference | The name of the `EntityKind`, then the parts of the key of the entity ([ADR 0008](../../adr/0008-entity-classes-and-the-iid.md), decision 4); each part uses the length-prefixed UTF-8 encoding that [ADR 0008](../../adr/0008-entity-classes-and-the-iid.md) decision 4 defines for the iid |
-| ∅ (the absent value) | No bytes |
+| Type | Type byte | Bytes after the type byte |
+|---|---|---|
+| Text | `01` | The UTF-8 bytes of the text, not normalised: the text `é` as one code point and the text `e` followed by the combining acute accent U+0301 yield two digests |
+| Number | `02` | The UTF-8 bytes of the plain decimal text, without an exponent, without a trailing zero after the decimal point and without a trailing decimal point, such as `5` for the value Jira states as `5.0`, `50` for the value Jira states as `50.0` and `100` for the number 100; a number between -1 and 1 carries a `0` before the decimal point, such as `0.5` for one half; a negative number carries a leading `-`, such as `-4` |
+| Point in time | `03` | The UTF-8 bytes of the milliseconds since 1970-01-01T00:00:00Z, as decimal text, such as `1793602800000` for 2026-11-02T07:00:00.000Z; a point in time before 1970-01-01T00:00:00Z carries a leading `-`, such as `-1` for 1969-12-31T23:59:59.999Z |
+| `yes` or `no` | `04` | One byte: `01` for `yes`, `00` for `no` |
+| Reference | `05` | The name of the constant of the enum `EntityKind` in `core`, such as `COMMIT` or `FILE_CHANGE`, then each part of the key of the entity (`EntityKey.canonicalParts`, [ADR 0008](../../adr/0008-entity-classes-and-the-iid.md), decision 4). The name and each part use the length-prefixed UTF-8 encoding that [ADR 0008](../../adr/0008-entity-classes-and-the-iid.md) decision 4 defines for the iid. Example: a Reference to the Commit `abc123` yields the bytes `00 00 00 06`, the UTF-8 bytes of `COMMIT`, `00 00 00 06` and the UTF-8 bytes of `abc123` |
+| ∅ (the absent value) | `06` | No bytes |
 
-Two examples of the rule: the numbers 5 and 5.0 yield one digest, and the empty text and ∅ yield two digests.
+`core` writes no length before the bytes of a text, of a number or of a point in time, because the bytes of the value end the encoding. The digest of a Reference holds the name of the `EntityKind`, so a rename of an `EntityKind` changes the digest of every Reference to an entity of the `EntityKind`, as the rename changes the iid of every entity of the `EntityKind`. The unit test `EntityKindTest` of `core` holds the name of every `EntityKind`, so a rename or a removal of an `EntityKind` fails the build.
+
+Decision (Product Owner, 2026-12-09, issue #6): `core` rejects a text that holds a lone half of a UTF-16 character pair with an exception. Java stores each character above U+FFFF as a UTF-16 character pair of two halves, such as the emoji U+1F600 as U+D83D followed by U+DE00. A text that holds only one of the two halves, such as U+D83D alone, has no UTF-8 bytes. Without the rejection, Java writes the byte `3F` (`?`) for the lone half, so the text U+D83D and the text `?` would yield one digest. An indexer replaces each lone half before the indexer creates the text, such as with the replacement character U+FFFD. [ADR 0008](../../adr/0008-entity-classes-and-the-iid.md), decision 4, owns the rule for a lone half of a UTF-16 character pair in a part of the key of an entity.
+
+Three examples of the rule: the numbers 5 and 5.0 yield one digest, the empty text and ∅ yield two digests, and the text `5` and the number 5 yield two digests.
+
+Rejected: ASCII letters as type bytes, such as `T` for a text, because nobody reads the encoded bytes: the store keeps the digest and the value, and never the encoded bytes. Rejected: the name of the `EntityKind` of a Reference without its length, because the digest of a Reference would then use an encoding that the iid does not use.
 
 A Fact has no field for the following five things, because another field or another entity already holds each:
 
