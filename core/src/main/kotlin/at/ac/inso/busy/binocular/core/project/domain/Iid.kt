@@ -62,7 +62,7 @@ value class Iid private constructor(
         internal fun encodeParts(parts: List<String>): ByteArray {
             val encoded = ByteArrayOutputStream()
             parts.forEach { part ->
-                require(Charsets.UTF_8.newEncoder().canEncode(part)) { "a part of a key holds a lone half of a UTF-16 character pair" }
+                require(Charsets.UTF_8.newEncoder().canEncode(part)) { "a part holds a lone half of a UTF-16 character pair" }
                 val bytes = part.toByteArray(Charsets.UTF_8)
                 encoded.write(ByteBuffer.allocate(Int.SIZE_BYTES).putInt(bytes.size).array())
                 encoded.write(bytes)
