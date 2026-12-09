@@ -1,5 +1,6 @@
 package at.ac.inso.busy.binocular.core.project.domain
 
+import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.UUID
@@ -50,15 +51,23 @@ value class Iid private constructor(
                 .take(PREFIX_BYTES)
                 .fold(0L) { prefix, byte -> (prefix shl Byte.SIZE_BITS) or (byte.toLong() and BYTE_MASK) }
 
-        /** SHA-256 of the parts, each part as the length of its UTF-8 bytes in 4 bytes, big-endian, followed by the bytes. */
-        internal fun sha256(parts: List<String>): ByteArray {
-            val digest = MessageDigest.getInstance("SHA-256")
+        /** SHA-256 of the parts in the encoding of [encodeParts]. */
+        internal fun sha256(parts: List<String>): ByteArray = MessageDigest.getInstance("SHA-256").digest(encodeParts(parts))
+
+        /**
+         * The parts, each part as the length of its UTF-8 bytes in 4 bytes, big-endian, followed by the bytes (ADR 0008,
+         * decision 4). The value digest of a Reference uses the encoding too (`recording.md`, section "Encoding a value
+         * for its digest"). A part that holds a lone half of a UTF-16 character pair has no UTF-8 bytes and is rejected.
+         */
+        internal fun encodeParts(parts: List<String>): ByteArray {
+            val encoded = ByteArrayOutputStream()
             parts.forEach { part ->
+                require(Charsets.UTF_8.newEncoder().canEncode(part)) { "a part of a key holds a lone half of a UTF-16 character pair" }
                 val bytes = part.toByteArray(Charsets.UTF_8)
-                digest.update(ByteBuffer.allocate(Int.SIZE_BYTES).putInt(bytes.size).array())
-                digest.update(bytes)
+                encoded.write(ByteBuffer.allocate(Int.SIZE_BYTES).putInt(bytes.size).array())
+                encoded.write(bytes)
             }
-            return digest.digest()
+            return encoded.toByteArray()
         }
     }
 }

@@ -9,10 +9,18 @@ import java.time.temporal.ChronoUnit
  * or the absent value.
  */
 sealed interface Value {
-    /** Text, such as the title of an Issue; the empty string is a value. */
+    /**
+     * Text, such as the title of an Issue; the empty string is a value. A text that holds a lone half of a UTF-16
+     * character pair, such as U+D83D of the emoji U+1F600, has no UTF-8 bytes and is rejected (`recording.md`, section
+     * "Encoding a value for its digest").
+     */
     data class Text(
         val value: String
-    ) : Value
+    ) : Value {
+        init {
+            require(Charsets.UTF_8.newEncoder().canEncode(value)) { "a text holds a lone half of a UTF-16 character pair" }
+        }
+    }
 
     /** A number; Jira returns the Story Points 5 as `5.0`, and the value is the number 5. */
     class Numeric(
