@@ -1,7 +1,9 @@
 package at.ac.inso.busy.binocular.core.project.domain
 
+import java.util.HexFormat
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 
 /**
@@ -63,5 +65,23 @@ class IidTest {
     @Test
     fun `the parts of a key keep their bounds`() {
         assertNotEquals(Iid.of(p, "FILE", listOf("ab", "c")), Iid.of(p, "FILE", listOf("a", "bc")))
+    }
+
+    @Test
+    fun `the encoding of the parts is the example of adr 0008`() {
+        // The iid and the value digest of a Reference both use the encoding, so the bytes are frozen for v1.0.
+        assertEquals("0000000161000000026263", HexFormat.of().formatHex(Iid.encodeParts(listOf("a", "bc"))))
+        assertEquals("0000000261620000000163", HexFormat.of().formatHex(Iid.encodeParts(listOf("ab", "c"))))
+    }
+
+    @Test
+    fun `a part with a lone half of a utf-16 character pair is rejected`() {
+        assertFailsWith<IllegalArgumentException> { Iid.of(p, "LABEL", listOf("bug\uD83D")) }
+        assertFailsWith<IllegalArgumentException> { Iid.encodeParts(listOf("ok", "\uDE00")) }
+    }
+
+    @Test
+    fun `a part with a whole utf-16 character pair is accepted`() {
+        assertEquals("00000004f09f9880", HexFormat.of().formatHex(Iid.encodeParts(listOf("\uD83D\uDE00"))))
     }
 }
