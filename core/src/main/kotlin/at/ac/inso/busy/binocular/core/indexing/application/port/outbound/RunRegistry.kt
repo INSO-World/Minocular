@@ -6,11 +6,11 @@ import at.ac.inso.busy.binocular.core.indexing.domain.RebuildEnd
 import at.ac.inso.busy.binocular.core.indexing.domain.RebuildId
 import at.ac.inso.busy.binocular.core.indexing.domain.RebuildStart
 import at.ac.inso.busy.binocular.core.indexing.domain.ResetCode
+import at.ac.inso.busy.binocular.core.indexing.domain.RunBegin
 import at.ac.inso.busy.binocular.core.indexing.domain.RunControl
 import at.ac.inso.busy.binocular.core.indexing.domain.RunLease
 import at.ac.inso.busy.binocular.core.indexing.domain.RunMode
 import at.ac.inso.busy.binocular.core.indexing.domain.RunSnapshot
-import at.ac.inso.busy.binocular.core.indexing.domain.RunStart
 import at.ac.inso.busy.binocular.core.indexing.domain.RunSummary
 import at.ac.inso.busy.binocular.core.indexing.domain.SelectedSourceKinds
 import at.ac.inso.busy.binocular.core.project.domain.ProjectId
@@ -26,7 +26,7 @@ interface RunRegistry {
         window: IndexWindow?,
         resetCode: ResetCode?,
         lease: RunLease,
-    ): RunStart
+    ): RunBegin
 
     fun beginRebuild(
         projectId: ProjectId,

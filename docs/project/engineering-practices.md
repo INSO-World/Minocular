@@ -4,7 +4,7 @@ How we work on Binocular. This file owns the working agreements. Numeric thresho
 
 ## Workflow
 
-- Short-lived branches, pull requests into `develop`, squash merge. Proposal (2026-11-26): nobody pushes to `develop` directly. Planned, not configured yet: the branch protection of `develop` on the forge.
+- Short-lived branches, pull requests into `develop`, squash merge. A branch is named `feature/<issue id>`, for example `feature/42` for issue #42. Proposal (2026-11-26): nobody pushes to `develop` directly. Planned, not configured yet: the branch protection of `develop` on the forge.
 - `main` takes changes only through a pull request from `develop`; nobody pushes to `main` directly. Decision (Product Owner, 2026-11-24). Planned, not configured yet: the branch protection of `main` on the forge.
 - Proposal (2026-11-26): humans manage the issues on GitHub by hand: no CI job and no agent creates, edits or closes an issue. When a pull request into `develop` completes the work of an issue, the person who merges the pull request closes the issue, a sub-issue included. The text of a pull request that completes the work of an issue holds the line `Closes #<issue id>`.
 - A pull request needs one approving review and a green CI run. Planned, not created yet ([`kickoff.md`](./kickoff.md), Phase 0): `CODEOWNERS` names the owners of `core` and of the documentation.
@@ -16,7 +16,7 @@ Format: `#<issue id> <type>(<scope>)?: <description>`, for example `#42 feat(cor
 
 - Types: `feat`, `fix`, `refactor`, `docs`, `test`, `chore`, `perf`, `ci`.
 - A change with no issue (a typo, a CI tweak) uses the explicit placeholder `#0`.
-- **Every commit** and the **pull request title** must match. Decision (2026-11-30): a title that GitHub generates from the branch name, such as `Feat/0/core skeleton` from `feat/0/core-skeleton`, counts as a match. A person who squash-merges a pull request with such a title writes the squash commit message in the commit format. Messages git generates (`Merge`, `Revert`, `fixup!`, `squash!`, `amend!`) are exempt.
+- **Every commit** and the **pull request title** must match. Decision (2026-11-30): a title that GitHub generates from the branch name, such as `Feature/42` from `feature/42`, counts as a match. A person who squash-merges a pull request with such a title writes the squash commit message in the commit format. Messages git generates (`Merge`, `Revert`, `fixup!`, `squash!`, `amend!`) are exempt.
 - Enforced twice, by the same script (`.githooks/commit-msg`, the single home of the format regex): locally by the commit-msg hook, and in CI by the `commit-format` workflow, which checks the PR title and every commit in the PR. CI is the authority; the local hook is fast feedback.
 - The build also sets `commit.template` (`.gitmessage`) and `core.commentChar` to `;`, so the editor shows the format and `#<issue id>` is not stripped as a comment. Without the build, set `git config core.commentChar ';'` or commit with `-m`.
 - Commits already on `main` before this rule (`#0: …`, no type) are not rewritten.

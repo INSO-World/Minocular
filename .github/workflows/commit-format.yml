@@ -29,7 +29,7 @@ jobs:
           msg=$(mktemp)
 
           printf '%s\n' "$PR_TITLE" > "$msg"
-          # GitHub generates the title from the branch name: feat/0/core-skeleton gives "Feat/0/core skeleton".
+          # GitHub generates the title from the branch name: feature/42 gives "Feature/42".
           lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
           generated=$(printf '%s' "$HEAD_REF" | tr '_-' '  ')
           if [ "$(lower "$PR_TITLE")" != "$(lower "$generated")" ] && ! sh .githooks/commit-msg "$msg"; then

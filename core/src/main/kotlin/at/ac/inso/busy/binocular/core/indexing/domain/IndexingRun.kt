@@ -1,6 +1,7 @@
 // The start, the lease and the end of one Indexing Run. Ports that use the types of this file: `CancelIndexingRun`, `RunRegistry`, `StartIndexingRun`.
 package at.ac.inso.busy.binocular.core.indexing.domain
 
+import at.ac.inso.busy.binocular.core.project.domain.ProjectId
 import at.ac.inso.busy.binocular.core.project.domain.SourceKind
 import at.ac.inso.busy.binocular.core.recording.domain.IndexingRunId
 import java.time.Instant
@@ -19,17 +20,30 @@ value class SelectedSourceKinds(
     }
 }
 
-/** The result of a begin of an Indexing Run. */
+/**
+ * The result of a start of an Indexing Run: [UnknownProject] before any begin, or else the answer of the begin, a [RunBegin]
+ * (`use-cases.md`, row "Start an Indexing Run").
+ */
 sealed interface RunStart {
-    /** The run began. */
+    /**
+     * The run began. [window] is the Index window that the run reads, which the store sets in the begin: the requested Index
+     * window, or, when the start names none, the stored Index window of the Project, which is all history for a Project without
+     * data (ADR 0005; `ports.md`, row `RunRegistry`).
+     */
     data class Started(
         val runId: IndexingRunId,
+        val window: IndexWindow,
+    ) : RunBegin
+
+    /** The ProjectCatalog holds no Project with the id, so `core` called no begin, and no Indexing Run began. */
+    data class UnknownProject(
+        val projectId: ProjectId,
     ) : RunStart
 
     /** Another Indexing Run or Rebuild on its own holds the Project. */
     data class AlreadyActive(
         val active: ActiveWork,
-    ) : RunStart
+    ) : RunBegin
 
     /** The requested Index window differs from the stored one, so only a Reset with the Reset code may proceed. */
     data class WindowMismatch(
@@ -38,12 +52,18 @@ sealed interface RunStart {
         val deletions: List<SourceDeletion>,
         val kindsToReindex: Set<SourceKind>,
         val resetCode: ResetCode,
-    ) : RunStart {
+    ) : RunBegin {
         init {
             require(deletions.map { it.sourceId }.distinct().size == deletions.size) { "every Source appears once in a WindowMismatch" }
         }
     }
 }
+
+/**
+ * The answer of `RunRegistry.beginIndexingRun`: every [RunStart] except [RunStart.UnknownProject]. `core` loads the Project from
+ * the ProjectCatalog before the begin, so only `core` decides that a Project is unknown, and a store cannot answer it.
+ */
+sealed interface RunBegin : RunStart
 
 /** The end of an Indexing Run: completed, cancelled by a Cancellation, failed, or ended by an Interruption. */
 enum class RunEnd { COMPLETED, CANCELLED, FAILED, INTERRUPTED }

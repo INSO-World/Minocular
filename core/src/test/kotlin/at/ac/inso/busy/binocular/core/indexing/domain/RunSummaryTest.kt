@@ -177,4 +177,31 @@ class SourceSummaryTest {
         }
         assertNotEquals<Any>(summary, "gitlab-its")
     }
+
+    @Test
+    fun `a Source read to its end with a Fact reports changes and no warning`() {
+        val summary = SourceSummary.afterReading(sourceId, range, 10, facts)
+        assertEquals(SourceSummary(sourceId, range, 10, facts, SourceOutcome.CHANGES, emptyList()), summary)
+    }
+
+    @Test
+    fun `a Source read to its end with examined items and no Fact reports no changes and no warning`() {
+        val summary = SourceSummary.afterReading(sourceId, range, 10, emptyMap())
+        assertEquals(SourceSummary(sourceId, range, 10, emptyMap(), SourceOutcome.NO_CHANGES, emptyList()), summary)
+    }
+
+    @Test
+    fun `a Source read to its end with no examined item reports nothing examined with a warning that names the Source`() {
+        val summary = SourceSummary.afterReading(sourceId, range, 0, emptyMap())
+        assertEquals(SourceOutcome.NOTHING_EXAMINED, summary.outcome)
+        assertEquals(listOf("Source gitlab-its: the Indexing Run examined no item"), summary.warnings)
+    }
+
+    @Test
+    fun `a Source with Facts and no examined item reports nothing examined with a warning`() {
+        val summary = SourceSummary.afterReading(sourceId, range, 0, facts)
+        assertEquals(SourceOutcome.NOTHING_EXAMINED, summary.outcome)
+        assertEquals(facts, summary.factsByKind)
+        assertEquals(1, summary.warnings.size)
+    }
 }

@@ -58,7 +58,7 @@ git remote -v
 
 ```bash
 git fetch <remote> develop
-git switch -c <type>/<issue id>/<short-name> <remote>/develop
+git switch -c feature/<issue id> <remote>/develop
 ```
 
 `<issue id>` is the id of the sub-issue when there is one. Keep the current branch when its
