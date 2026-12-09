@@ -49,6 +49,7 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 import java.time.Clock
@@ -67,7 +68,8 @@ import java.util.concurrent.Executor
  * The run renews its Run lease once 30 s have passed since the last renewal, each time it updates the run snapshot (`CONTEXT.md`,
  * Run lease). When the answer to an update says that the Run lease is lost, the run stops, appends nothing more and finishes
  * nothing (ADR 0002, amendment "lost Run lease"). An exception ends the run as Failed, and the run throws the exception again
- * (ADR 0007, row 3). When one Source ends the run, every other Source stops at its next boundary between two batches.
+ * (ADR 0007, row 3). When the coroutine of the run is cancelled, the run finishes nothing (ADR 0007, amendment of 2026-12-09). When
+ * one Source ends the run, every other Source stops at its next boundary between two batches.
  *
  * Not built yet: every read starts from no Checkpoint, so the run reads all history of each Source in each [RunMode]. Every Call
  * outcome ends the run as Failed, with no wait and no retry (`indexing.md`, section "Reaction to a Call outcome"). The run ignores a
@@ -146,6 +148,10 @@ class StartIndexingRunUseCase(
                 // ADR 0007, row 2: a Call outcome is an expected outcome, so the run finishes as Failed and throws nothing.
                 finish(RunEnd.FAILED, failed.reason)
             } catch (failure: Throwable) {
+                // ADR 0007, amendment of 2026-12-09: when the coroutine of the run is cancelled, the run finishes nothing, and the next
+                // begin of the Project marks the run Interrupted once its Run lease expires. A CancellationException that a port throws
+                // while the coroutine is active is a failure of row 3.
+                if (failure is CancellationException && !currentCoroutineContext().isActive) throw failure
                 // ADR 0007, row 3: the run finishes as Failed and throws the exception again. When the finish fails as well, the run
                 // throws the first exception, and the next begin of the Project marks the run Interrupted once its Run lease expires.
                 try {

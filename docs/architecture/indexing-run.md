@@ -11,7 +11,7 @@ sequenceDiagram
     participant X as Indexer (outbound port)
     participant S as Store (outbound ports)
 
-    D->>C: start run (project, Source kinds, run mode, optional Index window, optional Reset code)
+    D->>C: start run (Project id, Source kinds, run mode, optional Index window, optional Reset code)
     C->>P: load the Project and its Sources (ProjectCatalog)
     break ProjectCatalog holds no Project with the id
         C-->>D: UnknownProject, with the id of the Project, and no run begins
@@ -121,6 +121,7 @@ Scenarios that the contract tests of `RunRegistry` and the run flow must cover. 
 
 Notes on steps that the diagram cannot show:
 
+- The Project id of step 1 comes from the Project configuration, which the Operator writes before the first Indexing Run of the Project ([`CONTEXT.md`](../../CONTEXT.md), Project).
 - For a VCS Source, a Ref's Checkpoint is written only after the whole Walk of the Ref is loaded. Earlier batches append Facts, Commit stubs and Blobs, and no Checkpoint.
 - The Walks of the Refs of one VCS Source run one after another, inside the read of the VCS Source ([`indexing.md`](./domains/indexing.md), section "Reading the Sources", rule 1).
 - When the Call outcome of one Source ends the Indexing Run as Failed, `core` records a warning in the run snapshot at once, stops the read of every other Source at its next boundary between two batches, and then finishes the Indexing Run as Failed ([`indexing.md`](./domains/indexing.md), section "Reaction to a Call outcome").

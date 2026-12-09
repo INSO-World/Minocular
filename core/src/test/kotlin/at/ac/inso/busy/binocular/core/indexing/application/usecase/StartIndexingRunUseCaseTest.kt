@@ -46,14 +46,20 @@ import at.ac.inso.busy.binocular.core.vcs.domain.Branch
 import at.ac.inso.busy.binocular.core.vcs.domain.Commit
 import at.ac.inso.busy.binocular.core.vcs.domain.CommitStub
 import at.ac.inso.busy.binocular.core.vcs.domain.Tag
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.asExecutor
+import kotlinx.coroutines.job
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.Executor
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -140,12 +146,11 @@ class StartIndexingRunUseCaseTest {
         ci.sequences[pipelines.id] = batches(itemBatch(pipelines, EntityKind.PIPELINE_RUN, "101"))
     }
 
-    private fun TestScope.useCase(): StartIndexingRunUseCase {
+    private fun TestScope.useCase(executor: Executor = StandardTestDispatcher(testScheduler).asExecutor()): StartIndexingRunUseCase {
         val catalog =
             object : ProjectCatalog {
                 override fun projects() = listOf(project)
             }
-        val executor = StandardTestDispatcher(testScheduler).asExecutor()
         return StartIndexingRunUseCase(catalog, registry, factLog, vcs, its, ci, clock, executor)
     }
 
@@ -448,6 +453,50 @@ class StartIndexingRunUseCaseTest {
         assertEquals("disk full", error.message)
         assertTrue(error.suppressedOfChain().any { it.message == "connection lost" }, error.stackTraceToString())
     }
+
+    @Test
+    fun `a cancelled coroutine of the run stops the read and finishes nothing`() =
+        runTest {
+            // ADR 0007, amendment of 2026-12-09: the next begin of the Project marks the run Interrupted once its Run lease expires.
+            // The coroutine of the run is cancelled while web-issues appends batch 2 of 3.
+            project = Project(projectId, listOf(webIssues))
+            val sequence =
+                batches(
+                    itemBatch(webIssues, EntityKind.ISSUE, "#1"),
+                    itemBatch(webIssues, EntityKind.ISSUE, "#2"),
+                    itemBatch(webIssues, EntityKind.ISSUE, "#3"),
+                )
+            its.sequences[webIssues.id] = sequence
+            val dispatcher = JobRecordingDispatcher(StandardTestDispatcher(testScheduler))
+            factLog.onAppend = { if (factLog.appended.size == 1) dispatcher.runJob().cancel() }
+
+            useCase(dispatcher.asExecutor()).start(projectId, SelectedSourceKinds(setOf(SourceKind.ITS)), RunMode.FULL, null, null)
+            advanceUntilIdle()
+
+            assertEquals(2, factLog.appended.size)
+            assertEquals(2, sequence.stepsTaken)
+            assertTrue(sequence.closed)
+            assertTrue("finish" !in calls)
+            assertEquals(emptyList(), registry.summaries)
+        }
+
+    @Test
+    fun `a CancellationException that a port throws while the coroutine of the run is active ends the run as Failed`() =
+        runTest {
+            // ADR 0007, row 3, and amendment of 2026-12-09: only a cancelled coroutine of the run finishes nothing. The first update
+            // of the run snapshot runs in the coroutine of the run, before any Source reads.
+            project = Project(projectId, listOf(webIssues))
+            its.sequences[webIssues.id] = batches(itemBatch(webIssues, EntityKind.ISSUE, "#1"))
+            registry.onUpdate = { if (registry.snapshots.isEmpty()) throw CancellationException("the store closed") }
+
+            start(SelectedSourceKinds(setOf(SourceKind.ITS)))
+            advanceUntilIdle()
+
+            val summary = registry.summaries.single()
+            assertEquals(RunEnd.FAILED, summary.end)
+            assertEquals("java.util.concurrent.CancellationException: the store closed", summary.failureReason)
+            assertEquals(emptyList(), factLog.appended)
+        }
 
     @Test
     fun `a run that fails stops no later run of the same use case`() {
@@ -939,3 +988,27 @@ private fun Throwable.suppressedOfChain(): List<Throwable> =
     generateSequence(this) {
         it.cause
     }.flatMap { it.suppressed.asSequence() }.toList()
+
+/**
+ * A dispatcher that runs each coroutine on [delegate] and records the Job of each coroutine in the order of its first step, so that
+ * a test can cancel the coroutine of a run. `asCoroutineDispatcher()` returns the dispatcher of `asExecutor()` again.
+ */
+private class JobRecordingDispatcher(
+    private val delegate: CoroutineDispatcher,
+) : CoroutineDispatcher() {
+    private val jobs = concurrentList<Job>()
+
+    /** The Job of the first coroutine that the dispatcher ran: `StartIndexingRunUseCase` launches the coroutine of the run first. */
+    fun runJob(): Job = jobs.first()
+
+    override fun isDispatchNeeded(context: CoroutineContext): Boolean = delegate.isDispatchNeeded(context)
+
+    override fun dispatch(
+        context: CoroutineContext,
+        block: Runnable,
+    ) {
+        val job = context.job
+        synchronized(jobs) { if (job !in jobs) jobs += job }
+        delegate.dispatch(context, block)
+    }
+}

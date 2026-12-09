@@ -7,7 +7,7 @@ Binocular mirrors software-engineering data (version control, issue tracking and
 ### Subject
 
 **Project**:
-The unit of analysis a user declares locally: a non-empty set of Sources, together with the Ref selection over them, that the user asserts describe one body of software work. Providers *contain* things; a Project *binds* them — it is never a provider's "project" (see the adapter `CONTEXT.md` files for how provider containers map). Every entity belongs to exactly one Project, and every Fact belongs to the Project of its entity.
+The unit of analysis a user declares locally: a non-empty set of Sources, together with the Ref selection over them, that the user asserts describe one body of software work. Providers *contain* things; a Project *binds* them — it is never a provider's "project" (see the adapter `CONTEXT.md` files for how provider containers map). Every entity belongs to exactly one Project, and every Fact belongs to the Project of its entity. A Project is identified by its Project id, the key that the Operator gives the Project in the Project configuration, such as `binocular` (`docs/architecture/implementation/README.md`, section "Configuration properties"). Binocular generates no Project id: `ProjectCatalog` reads each Project from the Project configuration, so the Project and its Project id exist before the first Indexing Run of the Project. Example: the Operator declares the Project `binocular` and starts `binocular index --project binocular`; a start with the Project id `shop`, which the Project configuration does not declare, returns `UnknownProject` (`docs/architecture/use-cases.md`, row "Start an Indexing Run").
 _Avoid_: Repository, workspace
 
 **Source**:
@@ -83,7 +83,7 @@ A request to stop an active Indexing Run. The run stops at the next checkpoint-s
 _Avoid_: Abort, kill, interrupt
 
 **Interruption**:
-The unrequested end of an Indexing Run, or of a Rebuild on its own, whose process died. `RunRegistry` marks an active Indexing Run or Rebuild on its own as Interrupted when its Run lease has expired, and never marks an Indexing Run or a Rebuild whose Run lease holds; the Checkpoints stay valid, the next Indexing Run continues from the Checkpoints, and the next Rebuild covers the Facts after the Rebuild marker.
+The unrequested end of an Indexing Run, or of a Rebuild on its own, whose process died, and of an Indexing Run whose coroutine is cancelled (`docs/adr/0007-error-model.md`, amendment of 2026-12-09). `RunRegistry` marks an active Indexing Run or Rebuild on its own as Interrupted when its Run lease has expired, and never marks an Indexing Run or a Rebuild whose Run lease holds; the Checkpoints stay valid, the next Indexing Run continues from the Checkpoints, and the next Rebuild covers the Facts after the Rebuild marker.
 _Avoid_: Crash, zombie, orphan (as domain terms)
 
 **Run lease**:

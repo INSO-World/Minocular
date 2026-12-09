@@ -313,8 +313,11 @@ class StartIndexingRunUseCaseThreadsTest {
         four.forEach { give(it, 10_000) }
         val atLoss = AtomicReference<Map<SourceId, Int>>()
         registry.onUpdate = {
-            // A later begin takes the Project once the run has stored 12 batches; each update from this one on answers LEASE_LOST.
-            if (!registry.interrupted && factLog.appended.size >= 12) {
+            // A later begin takes the Project once the run has stored 12 batches and each Source has stored at least 1, so that each
+            // Source has opened its sequence of batches. On a machine with few cores, 3 Sources can store 12 batches before the thread
+            // of the fourth Source runs; that Source then stops before it opens a sequence. Each update from this one on answers
+            // LEASE_LOST.
+            if (!registry.interrupted && factLog.appended.size >= 12 && four.all { factLog.appends(it.id) >= 1 }) {
                 registry.interrupted = true
                 atLoss.set(factLog.appendCounts())
             }
@@ -327,7 +330,7 @@ class StartIndexingRunUseCaseThreadsTest {
             assertTrue("finish" !in calls)
             assertEquals(emptyList(), registry.summaries)
             four.forEach { source ->
-                val before = checkNotNull(atLoss.get())[source.id] ?: 0
+                val before = checkNotNull(atLoss.get()).getValue(source.id)
                 val after = factLog.appends(source.id)
                 assertTrue(after <= before + 1, "${source.id.value} stored $after batches, $before of them before the Run lease was lost")
             }
