@@ -1,9 +1,13 @@
 package at.ac.inso.busy.binocular.core.project.domain
 
-/** The unit of analysis: a non-empty set of Sources that the user declares as one body of software work. */
+/**
+ * The unit of analysis: the Sources that the user declares as one body of software work. [sources] holds at least one Source and
+ * each Source id once, in the order of the Project configuration (`project.md`, section "The order of the Sources"). The order is
+ * the reason for a List instead of a Set; a Set would also keep two Sources with one Source id that differ in another field.
+ */
 data class Project(
     val id: ProjectId,
-    val sources: Set<Source>
+    val sources: List<Source>
 ) {
     /** The iid of the Project, whose first 48 bits are the Project prefix of every entity of the Project: ADR 0008. */
     val iid: Iid = Iid.of(id)

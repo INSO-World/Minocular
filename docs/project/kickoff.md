@@ -72,7 +72,7 @@ Deliberately not drawn yet: class diagrams of the ports, and component diagrams 
   - a Pipeline Run attempted again
   - a rate limit hit in the middle of a run
   - a process killed in the middle of a batch
-- [x] Settle the shape of the Fact identity scheme. The roadmap defers it to M1, but ADR 0002 makes the portable database schema a public, versioned contract. Bring 2–3 candidates; the old wiki's Source-scoped `(repositoryId, sha)` is one. Leave only the encoding to the M1 tests. Done on 2026-11-20 by the Product Owner: [`recording.md`](../architecture/domains/recording.md), section "Fact identity". The encoding of the value digest is Undecided in [ADR 0002](../adr/0002-append-only-facts-with-core-projections.md), amendment "concept review".
+- [x] Settle the shape of the Fact identity scheme. The roadmap defers it to M1, but ADR 0002 makes the portable database schema a public, versioned contract. Bring 2–3 candidates; the old wiki's Source-scoped `(repositoryId, sha)` is one. Leave only the encoding to the M1 tests. Done on 2026-11-20 by the Product Owner: [`recording.md`](../architecture/domains/recording.md), section "Fact identity". The Product Owner decided the encoding of the value digest on 2026-12-02 and on 2026-12-09: [`recording.md`](../architecture/domains/recording.md), section "Encoding a value for its digest".
 - [ ] List the GraphQL queries `binocular-frontend-new` sends today. Compatibility is deferred to M4, but if the old schema constrains the contract, learning that at M4 is expensive.
 
 ## Phase 3: The pitch

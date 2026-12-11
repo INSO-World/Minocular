@@ -14,6 +14,19 @@
     <name>binocular core</name>
     <description>Domain, ports and application layer. Framework-free (ADR 0001).</description>
 
+    <!-- ADR 0009, decision 5: the Spring Boot BOM manages the versions of kotlinx-coroutines. -->
+    <dependencies>
+        <dependency>
+            <groupId>org.jetbrains.kotlinx</groupId>
+            <artifactId>kotlinx-coroutines-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.jetbrains.kotlinx</groupId>
+            <artifactId>kotlinx-coroutines-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
     <build>
         <plugins>
             <!-- Allow-list: core may only use Kotlin at compile scope. Adding a dependency here is a

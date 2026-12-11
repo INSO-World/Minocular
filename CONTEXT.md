@@ -7,7 +7,7 @@ Binocular mirrors software-engineering data (version control, issue tracking and
 ### Subject
 
 **Project**:
-The unit of analysis a user declares locally: a non-empty set of Sources, together with the Ref selection over them, that the user asserts describe one body of software work. Providers *contain* things; a Project *binds* them — it is never a provider's "project" (see the adapter `CONTEXT.md` files for how provider containers map). Every entity belongs to exactly one Project, and every Fact belongs to the Project of its entity.
+The unit of analysis a user declares locally: a non-empty set of Sources, together with the Ref selection over them, that the user asserts describe one body of software work. Providers *contain* things; a Project *binds* them — it is never a provider's "project" (see the adapter `CONTEXT.md` files for how provider containers map). Every entity belongs to exactly one Project, and every Fact belongs to the Project of its entity. A Project is identified by its Project id, the key that the Operator gives the Project in the Project configuration, such as `binocular` (`docs/architecture/implementation/README.md`, section "Configuration properties"). Binocular generates no Project id: `ProjectCatalog` reads each Project from the Project configuration, so the Project and its Project id exist before the first Indexing Run of the Project. Example: the Operator declares the Project `binocular` and starts `binocular index --project binocular`; a start with the Project id `shop`, which the Project configuration does not declare, returns `UnknownProject` (`docs/architecture/use-cases.md`, row "Start an Indexing Run").
 _Avoid_: Repository, workspace
 
 **Source**:
@@ -45,7 +45,7 @@ _Avoid_: Live commit, present commit
 ### Indexing
 
 **Indexing Run**:
-One execution that reads new information from a selection of one Project's Source kinds, one kind at a time, records the new information, and ends with a Rebuild of the entities that its Facts touched. At most one Indexing Run or Rebuild on its own is active per Project at a time, and the active Indexing Run or Rebuild on its own holds a Run lease (ADR 0002, amendments "concept review" and "projections after the run").
+One execution that reads new information from the Sources of a selection of one Project's Source kinds, records the new information, and ends with a Rebuild of the entities that its Facts touched. `core` starts the Sources of an Indexing Run in a fixed order, and the Sources then read in parallel (`docs/architecture/domains/indexing.md`, section "Reading the Sources"). At most one Indexing Run or Rebuild on its own is active per Project at a time, and the active Indexing Run or Rebuild on its own holds a Run lease (ADR 0002, amendments "concept review" and "projections after the run").
 _Avoid_: Sync, job, import, mining run
 
 **Run mode**:
@@ -83,11 +83,11 @@ A request to stop an active Indexing Run. The run stops at the next checkpoint-s
 _Avoid_: Abort, kill, interrupt
 
 **Interruption**:
-The unrequested end of an Indexing Run, or of a Rebuild on its own, whose process died. `RunRegistry` marks an active Indexing Run or Rebuild on its own as Interrupted when its Run lease has expired, and never marks an Indexing Run or a Rebuild whose Run lease holds; the Checkpoints stay valid, the next Indexing Run continues from the Checkpoints, and the next Rebuild covers the Facts after the Rebuild marker.
+The unrequested end of an Indexing Run, or of a Rebuild on its own, whose process died, and of an Indexing Run whose coroutine is cancelled (`docs/adr/0007-error-model.md`, amendment of 2026-12-09). `RunRegistry` marks an active Indexing Run or Rebuild on its own as Interrupted when its Run lease has expired, and never marks an Indexing Run or a Rebuild whose Run lease holds; the Checkpoints stay valid, the next Indexing Run continues from the Checkpoints, and the next Rebuild covers the Facts after the Rebuild marker.
 _Avoid_: Crash, zombie, orphan (as domain terms)
 
 **Run lease**:
-The point in time until which an active Indexing Run, or an active Rebuild on its own, claims its Project. Proposal: the Indexing Run or the Rebuild on its own renews its Run lease every 30 s, each time until 2 min after the renewal. An Indexing Run or a Rebuild on its own whose Run lease has expired counts as dead, and the next start of an Indexing Run or of a Rebuild on its own of the Project marks the dead Indexing Run or Rebuild as Interrupted (ADR 0002, amendments "concept review" and "projections after the run").
+The point in time until which an active Indexing Run, or an active Rebuild on its own, claims its Project. Decision (Product Owner, 2026-12-07, issue #7): the Indexing Run or the Rebuild on its own renews its Run lease every 30 s, each time until 2 min after the renewal. Undecided: whether 30 s and 2 min fit real runs. `core` renews the Run lease when it updates the run snapshot after a batch or a chunk (`docs/architecture/indexing-run.md`), so a batch or a chunk that takes longer than 90 s can let the Run lease expire while the run still reads or rebuilds. An evaluation settles the question before the release v1.0: it measures the longest batch and the longest chunk on the repository of the benchmark of 2026-11 (`docs/project/vision.md`, goal G13) and on one GitHub ITS Source and one GitLab ITS Source. Then the Product Owner keeps or changes 30 s and 2 min. An Indexing Run or a Rebuild on its own whose Run lease has expired counts as dead, and the next start of an Indexing Run or of a Rebuild on its own of the Project marks the dead Indexing Run or Rebuild as Interrupted (ADR 0002, amendments "concept review" and "projections after the run").
 _Avoid_: Heartbeat, lock timeout
 
 **Run summary**:

@@ -38,4 +38,26 @@ class FactIdentity(
             "validFrom=$validFrom, kind=$kind, statementId=$statementId)"
 
     private fun fields() = listOf(source, entity, attribute, valueDigest, validFrom, kind, statementId)
+
+    companion object {
+        /**
+         * The Fact identity of the Fact: the fields 1 to 3 and 5 to 7 of the Fact and the digest of its value
+         * (`recording.md`, section "Fact identity"). The Indexing Run is lineage, and whether an Observed fact is a
+         * Baseline fact is not part of the Fact identity (`recording.md`, section "The fields of a Fact").
+         */
+        fun of(fact: Fact): FactIdentity =
+            FactIdentity(
+                source = fact.source,
+                entity = fact.entity,
+                attribute = fact.attribute,
+                valueDigest = ValueDigest.of(fact.value),
+                validFrom = fact.validFrom,
+                kind = fact.reportedOrObserved.kind,
+                statementId =
+                    when (val reportedOrObserved = fact.reportedOrObserved) {
+                        is ReportedOrObserved.Reported -> reportedOrObserved.statementId
+                        is ReportedOrObserved.Observed -> null
+                    },
+            )
+    }
 }

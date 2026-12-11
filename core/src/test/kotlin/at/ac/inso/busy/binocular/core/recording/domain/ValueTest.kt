@@ -4,6 +4,7 @@ import java.math.BigDecimal
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
@@ -72,6 +73,20 @@ class ValueTest {
         assertNotEquals(oneMillisecondLater, truncated)
         assertNotEquals(oneMillisecondLater.hashCode(), truncated.hashCode())
         assertNotEquals<Any>(truncated, "2026-11-02T07:00:00.123Z")
+    }
+
+    @Test
+    fun `a text with a lone half of a utf-16 character pair is rejected`() {
+        // Such a text has no UTF-8 bytes, so its digest would collide with the text "?" (`recording.md`, section
+        // "Encoding a value for its digest").
+        listOf("\uD83D", "\uDE00", "a\uD83Db", "\uDE00\uD83D", "\uD83D\uD83D").forEach { text ->
+            assertFailsWith<IllegalArgumentException> { Value.Text(text) }
+        }
+    }
+
+    @Test
+    fun `a text with a whole utf-16 character pair is accepted`() {
+        assertEquals("\uD83D\uDE00", Value.Text("\uD83D\uDE00").value)
     }
 
     @Test

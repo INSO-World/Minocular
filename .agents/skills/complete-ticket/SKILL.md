@@ -45,7 +45,7 @@ Done when you are on a feature branch with work to submit.
 ## Step 2: Find the issue id
 
 Take the issue id from the branch name when one segment is a number (for example
-`feat/42/checkpoint-types` → `42`). Otherwise ask the user. A change with no issue uses `#0`
+`feature/42` → `42`). Otherwise ask the user. A change with no issue uses `#0`
 (allowed cases: [`engineering-practices.md`](../../../docs/project/engineering-practices.md),
 section "Commits and pull request titles"). Look up the parent of a sub-issue with
 `gh issue view <id> --json parent`.

@@ -6,7 +6,7 @@ import at.ac.inso.busy.binocular.core.project.domain.SourceKind
 import at.ac.inso.busy.binocular.core.recording.domain.EntityKind
 import at.ac.inso.busy.binocular.core.recording.domain.IndexingRunId
 
-/** The per-Source account of what one Indexing Run examined and recorded, with its end and its Rebuild. */
+/** What one Indexing Run examined and recorded for each Source, with its end and its Rebuild. */
 data class RunSummary(
     val runId: IndexingRunId,
     val end: RunEnd,
@@ -26,7 +26,7 @@ data class RunSummary(
     }
 }
 
-/** The account of one Source in the Run summary: what the run examined and recorded, and what it warns about. */
+/** The entry of one Source in the Run summary: what the run examined and recorded, and what it warns about. */
 data class SourceSummary(
     val sourceId: SourceId,
     val rangeExamined: IndexWindow?,
@@ -51,6 +51,34 @@ data class SourceSummary(
         require(outcome != SourceOutcome.WINDOW_CLOSED || (itemsExamined == 0L && !recordedFacts)) {
             "a closed Index window has neither examined items nor Facts"
         }
+    }
+
+    companion object {
+        /**
+         * The SourceSummary of a Source that an Indexing Run read. [rangeExamined] is the Index window of the run when the run
+         * read the Source to its end, and null when the run stopped before the end of the Source. A Source without an examined
+         * item reports NOTHING_EXAMINED with a warning, never a plain "no changes" (`indexing-run.md`, the notes below the diagrams).
+         */
+        fun afterReading(
+            sourceId: SourceId,
+            rangeExamined: IndexWindow?,
+            itemsExamined: Long,
+            factsByKind: Map<EntityKind, Long>,
+        ): SourceSummary =
+            when {
+                itemsExamined == 0L -> {
+                    val warning = "Source ${sourceId.value}: the Indexing Run examined no item"
+                    SourceSummary(sourceId, rangeExamined, 0, factsByKind, SourceOutcome.NOTHING_EXAMINED, listOf(warning))
+                }
+
+                factsByKind.values.any { it > 0 } -> {
+                    SourceSummary(sourceId, rangeExamined, itemsExamined, factsByKind, SourceOutcome.CHANGES, emptyList())
+                }
+
+                else -> {
+                    SourceSummary(sourceId, rangeExamined, itemsExamined, factsByKind, SourceOutcome.NO_CHANGES, emptyList())
+                }
+            }
     }
 }
 
