@@ -5,6 +5,7 @@ import at.ac.inso.busy.binocular.core.project.domain.ProjectId
 import at.ac.inso.busy.binocular.core.project.domain.Provider
 import at.ac.inso.busy.binocular.core.project.domain.ProviderInstance
 import at.ac.inso.busy.binocular.core.project.domain.SourceId
+import at.ac.inso.busy.binocular.core.recording.domain.CanonicalAttribute
 import at.ac.inso.busy.binocular.core.recording.domain.EntityKind
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -76,5 +77,11 @@ class NoteTest {
     @Test
     fun `a note on an issue and on a change request is rejected`() {
         assertFailsWith<IllegalArgumentException> { note(Issue.Key(gitlab, "#12"), ChangeRequest.Key(gitlab, "!214")) }
+    }
+
+    @Test
+    fun `the constants of LEG-2 name the exact spelling of the missing attributes`() {
+        assertEquals(CanonicalAttribute("created time"), Note.CREATED_TIME)
+        assertEquals(CanonicalAttribute("updated time"), Note.UPDATED_TIME)
     }
 }

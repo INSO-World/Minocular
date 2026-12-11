@@ -3,6 +3,7 @@ package at.ac.inso.busy.binocular.core.its.domain
 import at.ac.inso.busy.binocular.core.accounts.domain.Account
 import at.ac.inso.busy.binocular.core.project.domain.ProjectId
 import at.ac.inso.busy.binocular.core.project.domain.SourceId
+import at.ac.inso.busy.binocular.core.recording.domain.CanonicalAttribute
 import at.ac.inso.busy.binocular.core.recording.domain.Entity
 import at.ac.inso.busy.binocular.core.recording.domain.EntityKey
 import at.ac.inso.busy.binocular.core.recording.domain.EntityKind
@@ -47,5 +48,14 @@ data class ChangeRequest(
         override val kind: EntityKind get() = EntityKind.CHANGE_REQUEST
 
         override val canonicalParts: List<String> get() = listOf(sourceId.value, number)
+    }
+
+    companion object {
+        val CREATED_TIME = CanonicalAttribute("created time")
+        val CLOSED_TIME = CanonicalAttribute("closed time")
+        val UPDATED_TIME = CanonicalAttribute("updated time")
+        val WEB_URL = CanonicalAttribute("web URL")
+        val SOURCE_REF = CanonicalAttribute("source Ref")
+        val TARGET_REF = CanonicalAttribute("target Ref")
     }
 }

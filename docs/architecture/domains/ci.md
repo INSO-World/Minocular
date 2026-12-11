@@ -39,6 +39,24 @@ Undecided for point 4, with the deferred decision "Test results of Pipeline Runs
 - How the GitLab CI adapter reads Test results from a self-managed GitLab older than version 19.4, which has no `file_type=junit` parameter.
 - What the store holds for a Pipeline Job whose JUnit artifact expired at `artifacts_expire_at` before an Indexing Run read the JUnit file.
 
+## Created, updated, started, finished and committed time, and the duration
+
+Proposal (LEG-2, [ADR 0011](../../adr/0011-canonical-attribute-names-for-the-missing-fields.md)): a Pipeline Run gets the Canonical attributes `created time`, `updated time`, `started time`, `finished time`, `committed time` and `duration`. A Pipeline Job gets `stage`, `created time` and `finished time`. This section is UNVERIFIED until the contributors of `core`, `gix`, GitHub and GitLab approve the names (LEG-2, "Done when").
+
+| Kind of entity | Canonical attribute | Provider field, GitLab | Provider field, GitHub |
+|---|---|---|---|
+| Pipeline Run | `created time` | the pipeline's own `created_at` | the workflow run's own `created_at` |
+| Pipeline Run | `updated time` | the pipeline's own `updated_at` | the workflow run's own `updated_at` |
+| Pipeline Run | `started time` | the pipeline's own `started_at` | the workflow run's own `run_started_at` |
+| Pipeline Run | `finished time` | the pipeline's own `finished_at` | Undecided: GitHub states no `finished_at` field of a workflow run; the trigger is the first use case of `data-needs.md` that reads the finished time of a GitHub Pipeline Run |
+| Pipeline Run | `committed time` | the pipeline's own `committed_at`, the time of the Commit the Pipeline Run runs for | Undecided: GitHub states no field equivalent to `committed_at` on a workflow run; the trigger is the first use case that reads the committed time of a GitHub Pipeline Run |
+| Pipeline Run | `duration` | the pipeline's own `duration` | Undecided: `core` may compute the duration from `run_started_at` and `updated_at`, which GitHub does not document as the end time |
+| Pipeline Job | `stage` | the job's own `stage` | Undecided: GitHub workflow jobs have no Provider concept of a stage; the trigger is the first use case that groups GitHub Pipeline Jobs by stage |
+| Pipeline Job | `created time` | the job's own `created_at` | Undecided: GitHub states no `created_at` field of a workflow job, only `started_at` |
+| Pipeline Job | `finished time` | the job's own `finished_at` | the workflow job's own `completed_at` |
+
+Not included (LEG-2): reading these attributes from a Provider, and the mapping to the old GraphQL fields of the Legacy mount.
+
 ## Test case and Test result
 
 Decision (Product Owner, 2026-11-21) on the shape only; goal G17 of [`vision.md`](../../project/vision.md), which stores the test results, stays a Proposal without a release. A Test case is an entity keyed by its Source, the suite name, the class name and the test name, because the test report of GitLab gives a test case no id (UNVERIFIED). A Test result is an entity keyed by its Pipeline Run and its Test case, with the outcome, the duration and the failure message as attributes, the Link "part of" to the Pipeline Run, and the Link "result of" to the Test case.

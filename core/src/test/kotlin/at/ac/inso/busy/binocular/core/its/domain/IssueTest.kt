@@ -7,6 +7,7 @@ import at.ac.inso.busy.binocular.core.project.domain.ProjectId
 import at.ac.inso.busy.binocular.core.project.domain.Provider
 import at.ac.inso.busy.binocular.core.project.domain.ProviderInstance
 import at.ac.inso.busy.binocular.core.project.domain.SourceId
+import at.ac.inso.busy.binocular.core.recording.domain.CanonicalAttribute
 import at.ac.inso.busy.binocular.core.recording.domain.EntityKind
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -71,5 +72,13 @@ class IssueTest {
         assertEquals(StatusCategory.TO_DO, issue.statusCategory)
         assertEquals(setOf(Label.Key(source, "ui")), issue.labels)
         assertEquals(alice, issue.author)
+    }
+
+    @Test
+    fun `the constants of LEG-2 name the exact spelling of the missing attributes`() {
+        assertEquals(CanonicalAttribute("created time"), Issue.CREATED_TIME)
+        assertEquals(CanonicalAttribute("closed time"), Issue.CLOSED_TIME)
+        assertEquals(CanonicalAttribute("updated time"), Issue.UPDATED_TIME)
+        assertEquals(CanonicalAttribute("web URL"), Issue.WEB_URL)
     }
 }
