@@ -20,6 +20,12 @@ Decision (Product Owner, 2026-11-20): an Indexing Run removes the whitespace at 
 
 Undecided: whether the Pseudonym of a git Account stays the same when a later Author matching strategy links the Account to another key; [ADR 0006](../../adr/0006-pseudonymization-layer.md) derives the Pseudonym from the key of the Account.
 
+## Web URL of an Account
+
+Proposal (LEG-2, [ADR 0011](../../adr/0011-canonical-attribute-names-for-the-missing-fields.md)): an Account gets the Canonical attribute `web URL`, the link to the profile of the Account on its Provider instance. A git Account has no `web URL`, because git states no profile page. GitHub states the user's own `html_url`, and GitLab states the user's own `web_url`. This section is UNVERIFIED until the contributors of `core`, `gix`, GitHub and GitLab approve the name.
+
+Not included (LEG-2): reading the `web URL` of an Account from a Provider, and the mapping to the old GraphQL fields of the Legacy mount.
+
 ## Deviations from the Legacy backend
 
 Decision (Product Owner, 2026-12-02): the rows below are the accepted differences between the Legacy mount and the old backend for the people of a Project, on the GitHub data of the parity image ([`vision.md`](../../project/vision.md), constraint C4). The parity harness reads them from a file in `driving/legacy/src/test/resources`. [`old-backend.md`](../../research/old-backend.md) holds the evidence, with section numbers, for every row. The ids of a `User` and an `Account` are opaque ArangoDB `_key` values in the old backend and the entity's own key in the new model, so the parity test compares them by consistency, not by value ([`vcs.md`](vcs.md), section "Deviations from the Legacy backend"; [`old-backend.md`](../../research/old-backend.md), §5.1).
