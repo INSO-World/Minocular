@@ -3,6 +3,7 @@ package at.ac.inso.busy.binocular.core.vcs.domain
 import at.ac.inso.busy.binocular.core.accounts.domain.Account
 import at.ac.inso.busy.binocular.core.project.domain.Iid
 import at.ac.inso.busy.binocular.core.project.domain.ProjectId
+import at.ac.inso.busy.binocular.core.recording.domain.CanonicalAttribute
 import at.ac.inso.busy.binocular.core.recording.domain.EntityKind
 import java.time.Instant
 import java.time.ZoneOffset
@@ -76,5 +77,10 @@ class CommitTest {
         assertEquals(null, commit.copy(authorDate = null).authorDate)
         assertFailsWith<IllegalArgumentException> { commit.copy(authorDate = commit.authorDate?.plusNanos(1)) }
         assertFailsWith<IllegalArgumentException> { commit.copy(committerDate = commit.committerDate?.plusNanos(1)) }
+    }
+
+    @Test
+    fun `the constant of LEG-2 names the exact spelling of the missing attribute`() {
+        assertEquals(CanonicalAttribute("web URL"), Commit.WEB_URL)
     }
 }

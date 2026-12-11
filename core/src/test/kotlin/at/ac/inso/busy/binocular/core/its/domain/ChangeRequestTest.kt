@@ -6,6 +6,7 @@ import at.ac.inso.busy.binocular.core.project.domain.ProjectId
 import at.ac.inso.busy.binocular.core.project.domain.Provider
 import at.ac.inso.busy.binocular.core.project.domain.ProviderInstance
 import at.ac.inso.busy.binocular.core.project.domain.SourceId
+import at.ac.inso.busy.binocular.core.recording.domain.CanonicalAttribute
 import at.ac.inso.busy.binocular.core.recording.domain.EntityKind
 import at.ac.inso.busy.binocular.core.vcs.domain.Commit
 import kotlin.test.Test
@@ -72,5 +73,15 @@ class ChangeRequestTest {
         assertEquals(setOf("src/Main.kt"), request.conflictingFiles)
         assertEquals(setOf(Commit.Key("abc123")), request.commits)
         assertEquals(setOf(Issue.Key(source, "#12")), request.closes)
+    }
+
+    @Test
+    fun `the constants of LEG-2 name the exact spelling of the missing attributes`() {
+        assertEquals(CanonicalAttribute("created time"), ChangeRequest.CREATED_TIME)
+        assertEquals(CanonicalAttribute("closed time"), ChangeRequest.CLOSED_TIME)
+        assertEquals(CanonicalAttribute("updated time"), ChangeRequest.UPDATED_TIME)
+        assertEquals(CanonicalAttribute("web URL"), ChangeRequest.WEB_URL)
+        assertEquals(CanonicalAttribute("source Ref"), ChangeRequest.SOURCE_REF)
+        assertEquals(CanonicalAttribute("target Ref"), ChangeRequest.TARGET_REF)
     }
 }
