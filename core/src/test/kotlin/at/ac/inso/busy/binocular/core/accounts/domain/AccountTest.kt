@@ -4,6 +4,7 @@ import at.ac.inso.busy.binocular.core.project.domain.Iid
 import at.ac.inso.busy.binocular.core.project.domain.ProjectId
 import at.ac.inso.busy.binocular.core.project.domain.Provider
 import at.ac.inso.busy.binocular.core.project.domain.ProviderInstance
+import at.ac.inso.busy.binocular.core.recording.domain.CanonicalAttribute
 import at.ac.inso.busy.binocular.core.recording.domain.EntityKind
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -115,5 +116,10 @@ class AccountTest {
         assertEquals(null, account.email)
         assertEquals("alice", account.login)
         assertEquals("https://avatars.example.org/u/583231", account.avatar)
+    }
+
+    @Test
+    fun `the constant of LEG-2 names the exact spelling of the missing attribute`() {
+        assertEquals(CanonicalAttribute("web URL"), Account.WEB_URL)
     }
 }

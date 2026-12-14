@@ -56,6 +56,12 @@ Decision (Product Owner, 2026-11-20): an ITS Source that states a Commit, such a
 
 Rejected: a Link from `#215` to an External reference until V holds the Commit, because a merge would need a second Link to the Commit, and a squash merge would leave `#215` pointing outside the Project for ever.
 
+## Web URL of a Commit and a File
+
+Proposal (LEG-2, [ADR 0011](../../adr/0011-canonical-attribute-names-for-the-missing-fields.md)): a Commit and a File each get the Canonical attribute `web URL`. Neither GitHub nor GitLab states a web URL for a Commit or a File as a field of its own; `core` computes the `web URL` from the web URL of the VCS Source and the hash of the Commit or the path of the File, because the web URL follows the same template for every Commit and every File of one Source. Example: the VCS Source V has the web URL `https://github.com/INSO-World/Binocular`; the Commit `abc123` of V has the `web URL` `https://github.com/INSO-World/Binocular/commit/abc123`, and the File `src/Main.kt` of V has the `web URL` `https://github.com/INSO-World/Binocular/blob/main/src/Main.kt`. This section is UNVERIFIED until the contributors of `core`, `gix`, GitHub and GitLab approve the name, and Undecided: which Ref names the File's `web URL`, because a File has no Link to one Ref; the trigger is the first use case of `data-needs.md` that reads the `web URL` of a File.
+
+Not included (LEG-2): reading the web URL of a Source from a Provider, and the mapping to the old GraphQL fields of the Legacy mount.
+
 Decision (Product Owner, 2026-12-02): v1.0 detects no squash commit and restores no link from a squash commit to the Commits it replaced. `core` records the squash commit `e5f6a7` as an ordinary Commit and leaves the replaced Commits, such as `9a8b7c`, as the ITS Source stated them. The first use case that needs the detection opens the work; until then the detection is no part of any release.
 
 ## Deviations from the Legacy backend

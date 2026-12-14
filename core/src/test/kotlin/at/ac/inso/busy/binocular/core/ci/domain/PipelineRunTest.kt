@@ -3,6 +3,7 @@ package at.ac.inso.busy.binocular.core.ci.domain
 import at.ac.inso.busy.binocular.core.project.domain.Iid
 import at.ac.inso.busy.binocular.core.project.domain.ProjectId
 import at.ac.inso.busy.binocular.core.project.domain.SourceId
+import at.ac.inso.busy.binocular.core.recording.domain.CanonicalAttribute
 import at.ac.inso.busy.binocular.core.recording.domain.EntityKind
 import at.ac.inso.busy.binocular.core.vcs.domain.Commit
 import kotlin.test.Test
@@ -67,5 +68,15 @@ class PipelineRunTest {
         assertEquals("failed", run.status)
         assertEquals(true, run.present)
         assertEquals(Commit.Key("abc123"), run.runsFor)
+    }
+
+    @Test
+    fun `the constants of LEG-2 name the exact spelling of the missing attributes`() {
+        assertEquals(CanonicalAttribute("created time"), PipelineRun.CREATED_TIME)
+        assertEquals(CanonicalAttribute("updated time"), PipelineRun.UPDATED_TIME)
+        assertEquals(CanonicalAttribute("started time"), PipelineRun.STARTED_TIME)
+        assertEquals(CanonicalAttribute("finished time"), PipelineRun.FINISHED_TIME)
+        assertEquals(CanonicalAttribute("committed time"), PipelineRun.COMMITTED_TIME)
+        assertEquals(CanonicalAttribute("duration"), PipelineRun.DURATION)
     }
 }

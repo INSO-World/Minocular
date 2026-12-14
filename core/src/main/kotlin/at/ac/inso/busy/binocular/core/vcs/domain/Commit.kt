@@ -2,6 +2,7 @@ package at.ac.inso.busy.binocular.core.vcs.domain
 
 import at.ac.inso.busy.binocular.core.accounts.domain.Account
 import at.ac.inso.busy.binocular.core.project.domain.ProjectId
+import at.ac.inso.busy.binocular.core.recording.domain.CanonicalAttribute
 import at.ac.inso.busy.binocular.core.recording.domain.Entity
 import at.ac.inso.busy.binocular.core.recording.domain.EntityKey
 import at.ac.inso.busy.binocular.core.recording.domain.EntityKind
@@ -48,5 +49,9 @@ data class Commit(
         companion object {
             operator fun invoke(hash: String): Key = Key(gitHash(hash))
         }
+    }
+
+    companion object {
+        val WEB_URL = CanonicalAttribute("web URL")
     }
 }

@@ -107,6 +107,27 @@ Out of the parity scope, proven instead by the provider contract suite (decision
 - Commits and closed issues of a GitLab merge request are empty ("Currently only works for GitHub" in the old `binocular.ts`); the old `mergeRequest` type carries neither field.
 - `closedAt` of a GitLab issue is parsed from a System Note that names a commit, else `null`. On the GitHub data it is instead non-null for every closed issue and null for every open issue, and cannot come from notes, because the notes collection is empty.
 
+## Created, closed and updated time, and the web URL
+
+Proposal (LEG-2, [ADR 0011](../../adr/0011-canonical-attribute-names-for-the-missing-fields.md)): an Issue and a Change Request each get the four Canonical attributes `created time`, `closed time`, `updated time` and `web URL`; a Note gets `created time` and `updated time`. A Change Request also gets `source Ref` and `target Ref`, named `Ref` and not "branch" because a Change Request may point at a tag as well as at a branch (`CONTEXT.md`, term Ref, `_Avoid_` "Branch"). This section is UNVERIFIED until the contributors of `core`, `gix`, GitHub and GitLab approve the names (LEG-2, "Done when").
+
+| Kind of entity | Canonical attribute | Provider event that changes it, GitHub | Provider event that changes it, GitLab |
+|---|---|---|---|
+| Issue | `created time` | none: the Reported fact comes from the Issue's own `created_at`, not from a Provider event | none: the Issue's own `created_at` |
+| Issue | `closed time` | the issue event `closed`, the same event that sets `state` to `closed` | the resource state event `closed`, the same event that sets `state` to `closed` |
+| Issue | `updated time` | none: an Observed fact from the Issue's own `updated_at` at each read | none: an Observed fact from the Issue's own `updated_at` |
+| Issue | `web URL` | none: an Observed fact from the Issue's own `html_url` | none: an Observed fact from the Issue's own `web_url` |
+| Change Request | `created time` | none: the pull request's own `created_at` | none: the merge request's own `created_at` |
+| Change Request | `closed time` | the issue event `closed` on the pull request | the resource state event `closed` |
+| Change Request | `updated time` | none: an Observed fact from the pull request's own `updated_at` | none: an Observed fact from the merge request's own `updated_at` |
+| Change Request | `web URL` | none: an Observed fact from the pull request's own `html_url` | none: an Observed fact from the merge request's own `web_url` |
+| Change Request | `source Ref` | none: an Observed fact from the pull request's own `head.ref` | none: an Observed fact from the merge request's own `source_branch` |
+| Change Request | `target Ref` | none: an Observed fact from the pull request's own `base.ref` | none: an Observed fact from the merge request's own `target_branch` |
+| Note | `created time` | none: the comment's own `created_at` | none: the note's own `created_at` |
+| Note | `updated time` | none: an Observed fact from the comment's own `updated_at` | none: an Observed fact from the note's own `updated_at` |
+
+Not included (LEG-2): reading these attributes from a Provider, and the mapping to the old GraphQL fields of the Legacy mount; both stay for the Indexing Run and the Legacy mount work that follows the name decision.
+
 ## Invariants
 
 The invariants of the domain area. The numbers are the numbers of the index in [`domain-model.md`](../domain-model.md), section "Invariants", which also defines the columns.

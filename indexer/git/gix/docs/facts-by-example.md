@@ -36,8 +36,11 @@ The run R7 stores the Facts below, among others. Each row shows the eight fields
 | V | Commit `abc123` | author date | `2026-11-19T14:00:00.000Z` | 2026-11-19T14:00:00.000Z | Reported | `abc123` | R7 |
 | V | Commit `abc123` | author UTC offset | `+01:00` | 2026-11-19T14:00:00.000Z | Reported | `abc123` | R7 |
 | V | Ref `main` | points at | Commit `abc123` | 2026-11-20T10:00Z | Observed | none | R7 |
+| V | Commit `abc123` | web URL | `https://github.com/INSO-World/Binocular/commit/abc123` | 2026-11-20T10:00Z | Observed | none | R7 |
 
 The Commit has four more Facts for the committer: the name, the email, the date and the UTC offset. The File changes of the Commit have Facts too ([`vcs.md`](../../../../docs/architecture/domains/vcs.md), section "Commit, File, File change and Blob").
+
+The `web URL` of a Commit is no line of the git object; `core` computes it from the web URL of V and the hash of the Commit, so the Fact is Observed and carries no Provider's own id, as the Fact of a Ref ([`vcs.md`](../../../../docs/architecture/domains/vcs.md), section "Web URL of a Commit and a File"; [ADR 0011](../../../../docs/adr/0011-canonical-attribute-names-for-the-missing-fields.md), Proposal, LEG-2).
 
 Every Fact of a Commit holds from the committer date, also the Fact of the author date. In the example the two dates are equal ([`vcs.md`](../../../../docs/architecture/domains/vcs.md), point 6, shows a Commit where the dates differ).
 

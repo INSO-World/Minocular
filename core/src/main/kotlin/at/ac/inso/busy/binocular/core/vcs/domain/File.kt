@@ -2,6 +2,7 @@ package at.ac.inso.busy.binocular.core.vcs.domain
 
 import at.ac.inso.busy.binocular.core.project.domain.ProjectId
 import at.ac.inso.busy.binocular.core.project.domain.SourceId
+import at.ac.inso.busy.binocular.core.recording.domain.CanonicalAttribute
 import at.ac.inso.busy.binocular.core.recording.domain.Entity
 import at.ac.inso.busy.binocular.core.recording.domain.EntityKey
 import at.ac.inso.busy.binocular.core.recording.domain.EntityKind
@@ -26,5 +27,9 @@ data class File(
         override val kind: EntityKind get() = EntityKind.FILE
 
         override val canonicalParts: List<String> get() = listOf(sourceId.value, path)
+    }
+
+    companion object {
+        val WEB_URL = CanonicalAttribute("web URL")
     }
 }
