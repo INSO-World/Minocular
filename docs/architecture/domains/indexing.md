@@ -51,7 +51,7 @@ Decision (Product Owner, 2026-11-26; [ADR 0002](../../adr/0002-append-only-facts
 
 ## Reaction to a Call outcome
 
-Decision (Product Owner, 2026-12-02): `core` reacts to each Call outcome (the outcomes of [ADR 0007](../../adr/0007-error-model.md), row 2) as the table states. `core` leaves the Checkpoints valid in every case, so the next Indexing Run resumes from them. Each Indexing Run records its warnings in the run snapshot ([`use-cases.md`](../use-cases.md), row "Follow a run's progress").
+Decision (Product Owner, 2026-12-02): `core` reacts to each Call outcome (the outcomes of [ADR 0007](../../adr/0007-error-model.md), row 2) as the table states. `core` leaves the Checkpoints valid in every case, so the next Indexing Run resumes from them. Each Indexing Run records its warnings in the run snapshot ([`use-cases.md`](../use-cases.md), row "Follow a run's progress"). [ADR 0007](../../adr/0007-error-model.md), amendment of 2026-12-10, sets which Call outcomes the table covers.
 
 | Call outcome | Reaction of `core` |
 |---|---|

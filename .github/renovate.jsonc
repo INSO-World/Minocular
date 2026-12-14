@@ -7,6 +7,9 @@
   "timezone": "Europe/Vienna",
   "schedule": ["before 6am on monday"],
   "labels": ["dependencies"],
+  // The commit format (docs/project/engineering-practices.md): PR titles and commits read
+  // "#0 chore(deps): update dependency foo to v2". The prefix also turns off the semantic commit prefix.
+  "commitMessagePrefix": "#0 chore(deps):",
   "prConcurrentLimit": 5,
   "minimumReleaseAge": "3 days",
   "dependencyDashboard": { "autoclose": true },

@@ -1,4 +1,4 @@
-// The outcome of an outbound call to a Provider. Ports that use the types of this file: `CiSource`, `ItsSource`, `TestSource`, `VcsSource`.
+// The outcome of an outbound call to a Provider. Ports that use the types of this file: `CiSource`, `ItsSource`, `VcsSource`, and `TestSource` through `TestSourceResult`.
 package at.ac.inso.busy.binocular.core.indexing.domain
 
 import java.time.Instant
@@ -44,15 +44,4 @@ sealed interface CallResult<out T> {
     data class Failure(
         val outcome: CallOutcome,
     ) : CallResult<Nothing>
-}
-
-/** The result of a Source connection test. */
-sealed interface TestSourceResult {
-    /** The Provider of the Source answered the connection test. */
-    data object Reachable : TestSourceResult
-
-    /** The connection test failed with the Call outcome the Source port returned. */
-    data class Failed(
-        val outcome: CallOutcome,
-    ) : TestSourceResult
 }
