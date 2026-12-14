@@ -13,7 +13,8 @@ skill `write-docs` ([`SKILL.md`](./.agents/skills/write-docs/SKILL.md)). Gates t
 are listed in [`docs/project/kickoff.md`](./docs/project/kickoff.md).
 CI is GitHub Actions: [`ci.yml`](./.github/workflows/ci.yml) runs ArchUnit and lint, then the
 unit tests per module, then the integration tests, and beside them the gitleaks secret scan of
-every commit; `commit-format.yml` checks the commit format; `docs.yml` checks the docs of each pull
+every commit; `commit-format.yml` checks the commit format; `branch-name.yml` checks branch names;
+`docs.yml` checks the docs of each pull
 request; `pit.yml` runs PIT on the changed classes of each pull request and on all target classes every night.
 
 ## Work here

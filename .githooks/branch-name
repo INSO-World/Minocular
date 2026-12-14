@@ -1,0 +1,22 @@
+#!/bin/sh
+#
+# Branch name: feature/<issue id>, fix/<issue id> or docs/<issue id>, for example feature/42, or
+# renovate/<anything> (the Renovate bot).
+# This script is the single home of the branch name regex: the pre-commit hook and the
+# branch-name CI workflow run it. Not a git hook itself; git ignores the file name.
+# Rules: docs/project/engineering-practices.md
+
+BRANCH=${1:?usage: branch-name <branch>}
+
+if printf '%s\n' "$BRANCH" | grep -Eq '^((feature|fix|docs)/[0-9]+|renovate/.+)$'; then
+  exit 0
+fi
+
+cat >&2 <<EOF
+Branch name rejected: "$BRANCH"
+
+Expected: feature/<issue id>, fix/<issue id> or docs/<issue id>, for example feature/42
+Rename:   git branch -m feature/<issue id>
+Rules:    docs/project/engineering-practices.md
+EOF
+exit 1

@@ -4,7 +4,7 @@ How we work on Binocular. This file owns the working agreements. Numeric thresho
 
 ## Workflow
 
-- Short-lived branches, pull requests into `develop`, squash merge. A branch is named `feature/<issue id>`, for example `feature/42` for issue #42. Proposal (2026-11-26): nobody pushes to `develop` directly. Planned, not configured yet: the branch protection of `develop` on the forge.
+- Short-lived branches, pull requests into `develop`, squash merge. A branch is named `feature/<issue id>`, for example `feature/42` for issue #42, or `fix/<issue id>` for a bug, or `docs/<issue id>` for a change of docs only; Renovate's branches are named `renovate/<update>`. The workflow [`branch-name.yml`](../../.github/workflows/branch-name.yml) fails a push to, or a pull request from, a branch with another name, and a pull request into `main` from a branch other than `develop`. Proposal (2026-11-26): nobody pushes to `develop` directly. Planned, not configured yet: the branch protection of `develop` on the forge.
 - `main` takes changes only through a pull request from `develop`; nobody pushes to `main` directly. Decision (Product Owner, 2026-11-24). Planned, not configured yet: the branch protection of `main` on the forge.
 - Proposal (2026-11-26): humans manage the issues on GitHub by hand: no CI job and no agent creates, edits or closes an issue. When a pull request into `develop` completes the work of an issue, the person who merges the pull request closes the issue, a sub-issue included. The text of a pull request that completes the work of an issue holds the line `Closes #<issue id>`.
 - A pull request needs one approving review and a green CI run. Planned, not created yet ([`kickoff.md`](./kickoff.md), Phase 0): `CODEOWNERS` names the owners of `core` and of the documentation.
@@ -28,7 +28,8 @@ they activate after the first build; a fresh clone can also opt in immediately w
 `git config core.hooksPath .githooks`. Hooks are fast feedback, not a gate — `mvn verify` and
 CI stay the authority, and `git commit --no-verify` skips them.
 
-- `.githooks/pre-commit` first runs gitleaks on the staged changes and blocks the commit when
+- `.githooks/pre-commit` first blocks a commit on a branch with a name that `branch-name.yml` fails, except on `main` and `develop`.
+- `.githooks/pre-commit` then runs gitleaks on the staged changes and blocks the commit when
   gitleaks finds a secret. The profile `gitleaks` of the root `pom.xml` downloads the gitleaks
   release that the root `pom.xml` pins, checks the sha256 of the download and runs gitleaks, so
   no contributor installs gitleaks. The first commit after a `mvn clean` or a fresh clone

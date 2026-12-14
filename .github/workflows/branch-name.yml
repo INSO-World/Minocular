@@ -1,0 +1,51 @@
+name: branch-name
+
+# Checks the branch of each push and the source branch of each pull request. Policy: the section "Workflow" of
+# docs/project/engineering-practices.md.
+#   pull request into main  the source branch is develop of this repository
+#   any other push or PR    the branch is feature/, fix/ or docs/<issue id>, for example feature/42, or renovate/<anything>
+#                           (the Renovate bot)
+# The ruleset rule "Restrict branch names" needs GitHub Enterprise, so this check marks the commits red, but cannot
+# reject the push.
+
+on:
+  push:
+    branches-ignore: [main, develop]
+  pull_request:
+    # edited: a change of the base branch, for example from develop to main, runs the check again.
+    # The push trigger does not cover a pull request from a fork, nor the rule for main.
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  branch-name:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .githooks
+
+      - name: Check the branch name
+        # Values go through env, never interpolated into the script (branch names are user input).
+        # On a push, BASE_REF is empty and HEAD_REF is the pushed branch.
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref || github.ref_name }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ "$BASE_REF" = main ]; then
+            if [ "$HEAD_REF" = develop ] && [ "$HEAD_REPO" = "$REPO" ]; then
+              exit 0
+            fi
+            echo "::error::A pull request into main must come from develop of $REPO, not from $HEAD_REPO:$HEAD_REF"
+            exit 1
+          fi
+
+          # .githooks/branch-name is the single home of the regex; the pre-commit hook runs it too.
+          if ! sh .githooks/branch-name "$HEAD_REF"; then
+            echo "::error::Branch \"$HEAD_REF\" must be named feature/<issue id>, fix/<issue id> or docs/<issue id>, for example feature/42"
+            exit 1
+          fi

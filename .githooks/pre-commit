@@ -1,6 +1,6 @@
 #!/bin/sh
 #
-# Pre-commit: gitleaks on the staged changes, then ktlint (via spotless) on
+# Pre-commit: the branch name (.githooks/branch-name), then gitleaks on the staged changes, then ktlint (via spotless) on
 # staged Kotlin files — the same pinned gitleaks and ktlint as CI, so passing
 # here means passing there. gitleaks blocks a commit that holds a secret. ktlint
 # auto-formats staged files, re-stages them, blocks the commit if violations
@@ -10,6 +10,14 @@
 
 set -e
 cd "$(git rev-parse --show-toplevel)" || exit 1
+
+# The branch name, as the workflow branch-name.yml checks it. main, develop and a detached HEAD
+# (for example during a rebase) are skipped, as in the push trigger of branch-name.yml.
+BRANCH=$(git symbolic-ref --short -q HEAD) || BRANCH=
+case "$BRANCH" in
+  '' | main | develop) ;;
+  *) sh .githooks/branch-name "$BRANCH" ;;
+esac
 
 # The profile gitleaks of the root pom downloads the pinned gitleaks, so nobody installs it.
 echo "gitleaks: scanning staged changes for secrets..."

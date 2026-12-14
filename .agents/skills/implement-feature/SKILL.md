@@ -61,7 +61,8 @@ git fetch <remote> develop
 git switch -c feature/<issue id> <remote>/develop
 ```
 
-`<issue id>` is the id of the sub-issue when there is one. Keep the current branch when its
+`<issue id>` is the id of the sub-issue when there is one. Use `fix/` instead of `feature/` for a bug,
+and `docs/` for a change of docs only. Keep the current branch when its
 name already holds that id. With uncommitted changes of other work, ask first.
 
 Done when you are on a branch whose name holds the issue id.
