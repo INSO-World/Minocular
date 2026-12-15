@@ -1341,7 +1341,7 @@ private fun Throwable.suppressedOfChain(): List<Throwable> =
  * A dispatcher that runs each coroutine on [delegate] and records the Job of each coroutine in the order of its first step, so that
  * a test can cancel the coroutine of a run. `asCoroutineDispatcher()` returns the dispatcher of `asExecutor()` again.
  */
-private class JobRecordingDispatcher(
+class JobRecordingDispatcher(
     private val delegate: CoroutineDispatcher,
 ) : CoroutineDispatcher() {
     private val jobs = concurrentList<Job>()

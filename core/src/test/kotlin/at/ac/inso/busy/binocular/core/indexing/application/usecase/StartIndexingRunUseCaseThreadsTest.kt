@@ -34,14 +34,21 @@ import at.ac.inso.busy.binocular.core.recording.domain.TestKey
 import at.ac.inso.busy.binocular.core.recording.domain.Value
 import at.ac.inso.busy.binocular.core.vcs.domain.Branch
 import at.ac.inso.busy.binocular.core.vcs.domain.Commit
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.asExecutor
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.CancellationException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -49,6 +56,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * `StartIndexingRunUseCase` on an Executor of real threads (`core/README.md`, rule 9). The Sources of a run read in parallel
@@ -168,14 +176,14 @@ class StartIndexingRunUseCaseThreadsTest {
     }
 
     private fun start(
-        threads: TestThreads,
+        executor: Executor,
         project: Project,
     ) {
         val catalog =
             object : ProjectCatalog {
                 override fun projects() = listOf(project)
             }
-        val useCase = StartIndexingRunUseCase(catalog, registry, factLog, vcs, its, ci, clock, threads)
+        val useCase = StartIndexingRunUseCase(catalog, registry, factLog, vcs, its, ci, clock, executor)
         assertEquals(RunStart.Started(runId, IndexWindow.AllHistory), useCase.start(projectId, allKinds, RunMode.FULL, null, null))
     }
 
@@ -546,6 +554,262 @@ class StartIndexingRunUseCaseThreadsTest {
             assertTrue(walk.closed)
             assertEquals(emptyList(), threads.uncaught)
         }
+    }
+
+    @Test
+    fun `on 2 threads, each of two Call outcomes in flight records a warning, and the first one is the reason of the failure`() {
+        // Both Sources wait until each has begun its call, so the first Call outcome cannot stop the call of the other Source.
+        val inCall = CountDownLatch(2)
+        val sources = listOf(appIssues, webIssues)
+        sources.forEach { source ->
+            give(source, 3) {
+                inCall.countDown()
+                check(inCall.await(10, TimeUnit.SECONDS)) { "the 2 Sources did not call at the same time" }
+                CallOutcome.Unauthorized
+            }
+        }
+
+        TestThreads(2).use { threads ->
+            start(threads, Project(projectId, sources))
+            threads.awaitIdle()
+
+            val warnings =
+                registry.snapshots
+                    .last()
+                    .warnings
+                    .filter { "Unauthorized" in it }
+            assertEquals(
+                sources.map { "Source ${it.id.value} answered with the Call outcome Unauthorized, which ends the Indexing Run" }.toSet(),
+                warnings.toSet(),
+            )
+            assertEquals(2, warnings.size)
+            val summary = registry.summaries.single()
+            assertEquals(RunEnd.FAILED, summary.end)
+            assertEquals(warnings.first(), summary.failureReason)
+            assertEquals(emptyList(), threads.uncaught)
+        }
+    }
+
+    @Test
+    fun `on 2 threads, a Cancellation during the append of a Checkpoint starts no Walk of the next Ref`() {
+        // backend-git waits in the append of the Checkpoint of main until an update of web-issues has recorded the Cancellation.
+        val main = Branch.Key(backendGit.id, "main")
+        val next = Branch.Key(backendGit.id, "next")
+        give(backendGit, 1)
+        give(webIssues, 1_000_000)
+        vcs.refs[backendGit.id] =
+            CallResult.Success(
+                listOf(RefHead(main, Commit.Key(hash(backendGit, 0, 0))), RefHead(next, Commit.Key(hash(backendGit, 0, 1))))
+            )
+        val walkOfNext = FakeBatches<VcsBatch>(listOf({ throw IllegalStateException("the Walk of next must not start") }))
+        vcs.walks[next] = walkOfNext
+        val inCheckpoint = CountDownLatch(1)
+        val cancelled = CountDownLatch(1)
+        factLog.onAppend = { batch ->
+            if (batch.checkpoint is VcsCheckpoint) {
+                inCheckpoint.countDown()
+                check(cancelled.await(10, TimeUnit.SECONDS)) { "no Cancellation within 10 s" }
+                // The update that records the Cancellation runs under the lock of the run, and web-issues stops after the update.
+                awaitUntil { sequences.getValue(webIssues.id).closed }
+            }
+        }
+        val cancel = CancelIndexingRunUseCase(registry, clock)
+        registry.onUpdate = {
+            if (inCheckpoint.count == 0L && !registry.cancellationRecorded) {
+                assertEquals(CancelResult.Cancelling, cancel.cancel(runId))
+                cancelled.countDown()
+            }
+        }
+
+        TestThreads(2).use { threads ->
+            start(threads, Project(projectId, listOf(backendGit, webIssues)))
+            threads.awaitIdle()
+
+            val summary = registry.summaries.single()
+            assertEquals(RunEnd.CANCELLED, summary.end, summary.failureReason)
+            assertEquals(listOf("walk backend-git main"), calls.toList().filter { it.startsWith("walk") })
+            assertEquals(0, walkOfNext.stepsTaken)
+            // The append of the Checkpoint of main began before the Cancellation, so the Checkpoint stays stored.
+            assertEquals(listOf(main), factLog.appended.mapNotNull { (it.checkpoint as? VcsCheckpoint)?.ref })
+            assertEquals(emptyList(), threads.uncaught)
+        }
+    }
+
+    @Test
+    fun `on 2 threads, when the Run lease is lost and the close of another Source throws, the run finishes nothing and throws`() {
+        // web-issues stops after backend-git has lost the Run lease, and its close throws before backend-git closes its Walk.
+        val inCall = CountDownLatch(1)
+        val closing = CountDownLatch(1)
+        give(backendGit, 5)
+        give(webIssues, 5) { n ->
+            if (n == 2) {
+                inCall.countDown()
+                check(closing.await(10, TimeUnit.SECONDS)) { "backend-git did not stop within 10 s" }
+            }
+            null
+        }
+        factLog.onAppend = { batch ->
+            if (batch.sourceId() == backendGit.id) {
+                check(inCall.await(10, TimeUnit.SECONDS)) { "web-issues did not reach its batch 2 within 10 s" }
+                registry.interrupted = true
+            }
+        }
+        val failedTask = AtomicReference<Long>()
+
+        TestThreads(2).use { threads ->
+            sequences.getValue(webIssues.id).onClose = {
+                failedTask.set(threads.currentTask())
+                throw IllegalStateException("connection reset")
+            }
+            sequences.getValue(backendGit.id).onClose = {
+                closing.countDown()
+                awaitUntil { failedTask.get() != null }
+                threads.awaitEnd(failedTask.get())
+            }
+
+            start(threads, Project(projectId, listOf(backendGit, webIssues)))
+            threads.awaitIdle()
+
+            assertTrue("finish" !in calls)
+            assertEquals(listOf("connection reset"), threads.uncaught.map { it.message })
+            assertTrue(sequences.values.all { it.closed })
+        }
+    }
+
+    /**
+     * Runs backend-git and web-issues on 2 threads. The first append of web-issues throws [first]. backend-git is in its own first
+     * append at that moment, goes on only after the task that threw has ended, and then runs [second]. Returns the exceptions that
+     * reached the uncaught-exception handler.
+     */
+    private fun appendsThatThrow(
+        first: Throwable,
+        second: () -> Unit,
+    ): List<Throwable> {
+        val inAppend = CountDownLatch(1)
+        val failedTask = AtomicReference<Long>()
+        give(backendGit, 5)
+        give(webIssues, 5)
+        TestThreads(2).use { threads ->
+            factLog.onAppend = { batch ->
+                if (batch.sourceId() == webIssues.id) {
+                    check(inAppend.await(10, TimeUnit.SECONDS)) { "backend-git did not reach its append within 10 s" }
+                    failedTask.set(threads.currentTask())
+                    throw first
+                }
+                inAppend.countDown()
+                awaitUntil { failedTask.get() != null }
+                threads.awaitEnd(failedTask.get())
+                second()
+            }
+
+            start(threads, Project(projectId, listOf(backendGit, webIssues)))
+            threads.awaitIdle()
+            return threads.uncaught.toList()
+        }
+    }
+
+    @Test
+    fun `on 2 threads, when the Run lease is lost after an exception of a port, the run finishes nothing and throws the exception`() {
+        // The update after the append of backend-git answers LEASE_LOST, after web-issues has ended with the exception.
+        val uncaught = appendsThatThrow(IllegalStateException("disk full")) { registry.interrupted = true }
+
+        assertTrue("finish" !in calls)
+        assertEquals(listOf("disk full"), uncaught.map { it.message })
+    }
+
+    @Test
+    fun `on 2 threads, the first of two exceptions is the reason of the failure, and core attaches the second one as suppressed`() {
+        val first = IllegalStateException("disk full")
+        val second = IllegalStateException("connection reset")
+
+        val uncaught = appendsThatThrow(first) { throw second }
+
+        val summary = registry.summaries.single()
+        assertEquals(RunEnd.FAILED, summary.end)
+        assertEquals("java.lang.IllegalStateException: disk full", summary.failureReason)
+        assertEquals(listOf<Throwable>(first), uncaught)
+        assertTrue(second in first.suppressed)
+    }
+
+    @Test
+    fun `on 2 threads, a CancellationException of a port stays the reason of the failure when another port throws after it`() {
+        // No assertion on uncaught exceptions: kotlinx-coroutines hands a CancellationException to no handler.
+        val first = CancellationException("the store closed")
+        val second = IllegalStateException("connection reset")
+
+        appendsThatThrow(first) { throw second }
+
+        val summary = registry.summaries.single()
+        assertEquals(RunEnd.FAILED, summary.end)
+        assertEquals("java.util.concurrent.CancellationException: the store closed", summary.failureReason)
+        assertTrue(second in first.suppressed)
+    }
+
+    /**
+     * Runs the Project on 1 thread, with an Executor that rejects each task for which [rejects] returns true, and waits until the
+     * coroutine of the run has ended. kotlinx-coroutines ends a rejected coroutine on a thread of its own, so the TestThreads do not
+     * know when the run has ended. [rejects] receives the number of the task: task 1 starts the run, and the next tasks start the
+     * Sources in the start order. On 1 thread, no Source reads before the run has handed over the start of every Source.
+     */
+    private fun runWithRejections(
+        project: Project,
+        rejects: (Int) -> Boolean,
+    ) {
+        TestThreads(1).use { threads ->
+            val tasks = AtomicInteger()
+            val rejecting =
+                Executor { task ->
+                    if (rejects(tasks.incrementAndGet())) throw RejectedExecutionException("the Executor rejects the task")
+                    threads.execute(task)
+                }
+            val dispatcher = JobRecordingDispatcher(rejecting.asCoroutineDispatcher())
+            start(dispatcher.asExecutor(), project)
+            runBlocking { withTimeout(10_000.milliseconds) { dispatcher.runJob().join() } }
+        }
+    }
+
+    @Test
+    fun `when the Executor rejects the start of one Source, the run ends as Failed and stops each other Source`() {
+        // The Executor rejects only task 3, the start of web-issues, so the coroutine of the run stays active.
+        give(backendGit, 1_000_000)
+        give(webIssues, 1)
+
+        runWithRejections(Project(projectId, listOf(backendGit, webIssues))) { task -> task == 3 }
+
+        val summary = registry.summaries.single()
+        assertEquals(RunEnd.FAILED, summary.end)
+        assertEquals("java.util.concurrent.CancellationException: The task was rejected", summary.failureReason)
+        assertEquals(setOf(SourceKind.VCS, SourceKind.ITS, SourceKind.CI), summary.kindsNotRead)
+        assertTrue(factLog.appends(backendGit.id) < 1_000_000)
+        assertEquals(0, factLog.appends(webIssues.id))
+    }
+
+    @Test
+    fun `when the Executor shuts down before the Sources start, the run finishes nothing`() {
+        // The Executor rejects the start of web-issues and then the next step of the run, which cancels the coroutine of the run.
+        give(webIssues, 1)
+
+        runWithRejections(Project(projectId, listOf(webIssues))) { task -> task > 1 }
+
+        assertTrue("finish" !in calls)
+        assertEquals(0, sequences.getValue(webIssues.id).stepsTaken)
+    }
+
+    @Test
+    fun `when a port throws while the Executor shuts down, the exception of the port is the reason of the failure`() {
+        // ADR 0007, row 3. The Executor shuts down during the append that throws, so it rejects the next step of the run.
+        val shutDown = AtomicBoolean()
+        give(webIssues, 3)
+        factLog.onAppend = {
+            shutDown.set(true)
+            throw IllegalStateException("disk full")
+        }
+
+        runWithRejections(Project(projectId, listOf(webIssues))) { shutDown.get() }
+
+        val summary = registry.summaries.single()
+        assertEquals(RunEnd.FAILED, summary.end)
+        assertEquals("java.lang.IllegalStateException: disk full", summary.failureReason)
     }
 
     @Test
