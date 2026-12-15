@@ -355,7 +355,13 @@ class StartIndexingRunUseCaseThreadsTest {
     fun `on 4 threads, a Cancellation stops each Source before its next append, and the cancelled run counts every stored batch`() {
         // `indexing.md`, section "Cancellation". A second process records the Cancellation once the run has stored 12 batches and each
         // Source has stored at least 1; each update from this one on answers that a Cancellation is recorded.
-        four.forEach { give(it, 10_000) }
+        four.forEach { source ->
+            give(source, 10_000) { n ->
+                // No Source can read all its batches before a Source whose thread starts late has stored its batch 1.
+                if (n == 2) awaitUntil { four.all { factLog.appends(it.id) >= 1 } }
+                null
+            }
+        }
         val cancel = CancelIndexingRunUseCase(registry, clock)
         val atCancellation = AtomicReference<Map<SourceId, Int>>()
         registry.onUpdate = {
@@ -615,7 +621,8 @@ class StartIndexingRunUseCaseThreadsTest {
         }
         val cancel = CancelIndexingRunUseCase(registry, clock)
         registry.onUpdate = {
-            if (inCheckpoint.count == 0L && !registry.cancellationRecorded) {
+            // Without a stored batch, web-issues could stop before it opens its sequence, and the sequence would never close.
+            if (inCheckpoint.count == 0L && factLog.appends(webIssues.id) >= 1 && !registry.cancellationRecorded) {
                 assertEquals(CancelResult.Cancelling, cancel.cancel(runId))
                 cancelled.countDown()
             }
