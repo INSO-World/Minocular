@@ -3,6 +3,7 @@ package at.ac.inso.busy.binocular.core.indexing.application.usecase
 import at.ac.inso.busy.binocular.core.indexing.domain.ActiveWork
 import at.ac.inso.busy.binocular.core.indexing.domain.CallOutcome
 import at.ac.inso.busy.binocular.core.indexing.domain.CallResult
+import at.ac.inso.busy.binocular.core.indexing.domain.CancelResult
 import at.ac.inso.busy.binocular.core.indexing.domain.CiCheckpoint
 import at.ac.inso.busy.binocular.core.indexing.domain.IndexWindow
 import at.ac.inso.busy.binocular.core.indexing.domain.ItemBatch
@@ -499,6 +500,37 @@ class StartIndexingRunUseCaseTest {
         }
 
     @Test
+    fun `a CancellationException that a port throws while a Source reads ends the run as Failed and stops each other Source`() =
+        runTest {
+            project = Project(projectId, listOf(backendGit, webIssues))
+            givenOneRef()
+            val walk = batches(vcsBatch(listOf(commitB)), vcsBatch(listOf(commitA)), vcsBatch(listOf(commitC)))
+            vcs.walks[main] = walk
+            val issues =
+                batches(
+                    itemBatch(webIssues, EntityKind.ISSUE, "#1"),
+                    itemBatch(webIssues, EntityKind.ISSUE, "#2"),
+                    itemBatch(webIssues, EntityKind.ISSUE, "#3"),
+                )
+            its.sequences[webIssues.id] = issues
+            factLog.onAppend = {
+                if (it.sourceId() == webIssues.id && factLog.appends(webIssues.id) == 1) throw CancellationException("the store closed")
+            }
+
+            start(SelectedSourceKinds(setOf(SourceKind.VCS, SourceKind.ITS)))
+            advanceUntilIdle()
+
+            val summary = registry.summaries.single()
+            assertEquals(RunEnd.FAILED, summary.end)
+            assertEquals("java.util.concurrent.CancellationException: the store closed", summary.failureReason)
+            assertEquals(setOf(SourceKind.VCS, SourceKind.ITS), summary.kindsNotRead)
+            assertEquals(mapOf(backendGit.id to 2, webIssues.id to 1), factLog.appendCounts())
+            assertEquals(2, walk.stepsTaken)
+            assertTrue(walk.closed)
+            assertTrue(issues.closed)
+        }
+
+    @Test
     fun `a run that fails stops no later run of the same use case`() {
         // `app` builds one `StartIndexingRunUseCase` for every Project, and all runs share its coroutine scope. The exception of
         // run R7 must not cancel that scope, or every later run would begin and never read. runTest throws the exception of R7 at its end.
@@ -813,6 +845,322 @@ class StartIndexingRunUseCaseTest {
             advanceUntilIdle()
 
             assertEquals(listOf(true, true, true, true), sequences.map { it.closed })
+        }
+
+    private val cancel = CancelIndexingRunUseCase(registry, clock)
+
+    /** Records a Cancellation of R7 and checks that the Cancellation reached the active run. */
+    private fun cancelRun() = assertEquals(CancelResult.Cancelling, cancel.cancel(runId))
+
+    @Test
+    fun `a Cancellation during batch 1 of 3 of a Walk stops the Walk, keeps the Checkpoint of the Ref and ends the run as Cancelled`() =
+        runTest {
+            // Invariant 6. The Cancellation is recorded while backend-git appends batch 1, so the update after batch 1 answers that a
+            // Cancellation is recorded. A Cancellation is no exception (ADR 0007, row 1), so runTest ends without an exception.
+            project = Project(projectId, listOf(backendGit))
+            givenOneRef()
+            val walk = batches(vcsBatch(listOf(commitB)), vcsBatch(listOf(commitA)), vcsBatch(listOf(commitC)))
+            vcs.walks[main] = walk
+            factLog.onAppend = { if (factLog.appended.isEmpty()) cancelRun() }
+
+            start(SelectedSourceKinds(setOf(SourceKind.VCS)))
+            advanceUntilIdle()
+
+            assertEquals(listOf(listOf(fact(backendGit, commitB))), factLog.appended.map { it.facts })
+            assertEquals(listOf(null), factLog.appended.map { it.checkpoint })
+            assertEquals(1, walk.stepsTaken)
+            assertTrue(walk.closed)
+            assertEquals(listOf("cancel", "append", "snapshot", "snapshot", "finish"), calls.takeLast(5))
+            val summary = registry.summaries.single()
+            assertEquals(RunEnd.CANCELLED, summary.end)
+            assertNull(summary.failureReason)
+            assertFalse(summary.rebuildCompleted)
+            assertEquals(
+                listOf(SourceSummary(backendGit.id, null, 1, mapOf(EntityKind.COMMIT to 1L), SourceOutcome.CHANGES, emptyList())),
+                summary.sources,
+            )
+            assertEquals(setOf(SourceKind.VCS), summary.kindsNotRead)
+            assertEquals(emptyList(), registry.snapshots.last().warnings)
+        }
+
+    @Test
+    fun `a Cancellation stops each other Source at its next boundary, and the batches stored before the Cancellation stay stored`() =
+        runTest {
+            // On the single thread of the StandardTestDispatcher, backend-git and web-issues take turns after each batch. The
+            // Cancellation is recorded while backend-git appends batch 2; web-issues has stored batch 1 and waits for its turn.
+            project = Project(projectId, listOf(backendGit, webIssues))
+            givenOneRef()
+            val walk = batches(vcsBatch(listOf(commitB)), vcsBatch(listOf(commitA)), vcsBatch(listOf(commitC)))
+            vcs.walks[main] = walk
+            val issues =
+                batches(
+                    itemBatch(webIssues, EntityKind.ISSUE, "#1", reachedUpTo = Instant.parse("2026-11-20T10:00:00Z")),
+                    itemBatch(webIssues, EntityKind.ISSUE, "#2", reachedUpTo = Instant.parse("2026-11-21T10:00:00Z")),
+                )
+            its.sequences[webIssues.id] = issues
+            factLog.onAppend = { if (it.sourceId() == backendGit.id && factLog.appends(backendGit.id) == 1) cancelRun() }
+
+            start(SelectedSourceKinds(setOf(SourceKind.VCS, SourceKind.ITS)))
+            advanceUntilIdle()
+
+            // `core` deletes nothing: the 2 batches of main and batch 1 of web-issues with its Checkpoint stay stored, and no batch
+            // carries a Checkpoint of main.
+            assertEquals(
+                listOf(
+                    listOf(fact(backendGit, commitB)) to null,
+                    listOf(fact(webIssues, TestKey(EntityKind.ISSUE, "#1"))) to
+                        ItsCheckpoint(webIssues.id, Instant.parse("2026-11-20T10:00:00Z")),
+                    listOf(fact(backendGit, commitA)) to null,
+                ),
+                factLog.appended.map { it.facts to it.checkpoint },
+            )
+            assertEquals(2, walk.stepsTaken)
+            assertEquals(1, issues.stepsTaken)
+            assertTrue(walk.closed)
+            assertTrue(issues.closed)
+            val summary = registry.summaries.single()
+            assertEquals(RunEnd.CANCELLED, summary.end)
+            assertEquals(
+                listOf(
+                    SourceSummary(backendGit.id, null, 2, mapOf(EntityKind.COMMIT to 2L), SourceOutcome.CHANGES, emptyList()),
+                    SourceSummary(webIssues.id, null, 1, mapOf(EntityKind.ISSUE to 1L), SourceOutcome.CHANGES, emptyList()),
+                ),
+                summary.sources,
+            )
+            assertEquals(setOf(SourceKind.VCS, SourceKind.ITS), summary.kindsNotRead)
+        }
+
+    @Test
+    fun `the last update of a cancelled run shows each Source kind with a Source that is not done as cancelled`() =
+        runTest {
+            // `indexing.md`, section "Cancellation", step 3. backend-git reads its only batch to the end, and the Cancellation is
+            // recorded while web-issues appends batch 2 of 3. The Project holds no CI Source.
+            project = Project(projectId, listOf(backendGit, webIssues))
+            givenOneRef()
+            vcs.walks[main] = batches(vcsBatch(listOf(commitB)))
+            its.sequences[webIssues.id] =
+                batches(
+                    itemBatch(webIssues, EntityKind.ISSUE, "#1"),
+                    itemBatch(webIssues, EntityKind.ISSUE, "#2"),
+                    itemBatch(webIssues, EntityKind.ISSUE, "#3"),
+                )
+            factLog.onAppend = { if (it.sourceId() == webIssues.id && factLog.appends(webIssues.id) == 1) cancelRun() }
+
+            start()
+            advanceUntilIdle()
+
+            val cancelledAt = calls.lastIndexOf("snapshot")
+            assertEquals(listOf("snapshot", "finish"), calls.drop(cancelledAt))
+            val last = snapshotOfCall(cancelledAt)
+            assertEquals(
+                listOf(
+                    SourceKindProgress(SourceKind.VCS, KindState.DONE, 1, null, startedAt),
+                    SourceKindProgress(SourceKind.ITS, KindState.CANCELLED, 2, null, null),
+                    SourceKindProgress(SourceKind.CI, KindState.WAITING, 0, null, null),
+                ),
+                last.kinds,
+            )
+            assertEquals(listOf("Project P holds no Source of the Source kind CI"), last.warnings)
+            // Before the last update, ITS was reading when the update after batch 2 answered that a Cancellation is recorded.
+            assertEquals(KindState.READING, snapshotOfCall(cancelledAt - 1).kind(SourceKind.ITS).state)
+            val summary = registry.summaries.single()
+            assertEquals(RunEnd.CANCELLED, summary.end)
+            assertEquals(IndexWindow.AllHistory, summary.sources.single { it.sourceId == backendGit.id }.rangeExamined)
+            assertNull(summary.sources.single { it.sourceId == webIssues.id }.rangeExamined)
+            assertEquals(setOf(SourceKind.ITS, SourceKind.CI), summary.kindsNotRead)
+        }
+
+    @Test
+    fun `a Cancellation recorded before the first update of the run snapshot stops the run before any Source reads`() =
+        runTest {
+            givenEachSourceHoldsOneItem()
+
+            assertEquals(RunStart.Started(runId, IndexWindow.AllHistory), start())
+            cancelRun()
+            advanceUntilIdle()
+
+            assertEquals(emptyList(), reads)
+            assertEquals(emptyList(), factLog.appended)
+            assertEquals(listOf("begin", "cancel", "snapshot", "snapshot", "finish"), calls)
+            assertEquals(
+                setOf(KindState.CANCELLED),
+                registry.snapshots
+                    .last()
+                    .kinds
+                    .map { it.state }
+                    .toSet()
+            )
+            val summary = registry.summaries.single()
+            assertEquals(RunEnd.CANCELLED, summary.end)
+            assertEquals(emptyList(), summary.sources)
+            assertEquals(setOf(SourceKind.VCS, SourceKind.ITS, SourceKind.CI), summary.kindsNotRead)
+        }
+
+    @Test
+    fun `a Cancellation that the update after the end of the last Source answers ends the run as Cancelled with every Source kind done`() =
+        runTest {
+            // The Cancellation is recorded while backend-git appends the Checkpoint of main after the complete Walk, so the Checkpoint
+            // advances, and the update that marks VCS done answers that a Cancellation is recorded.
+            project = Project(projectId, listOf(backendGit))
+            givenOneRef()
+            vcs.walks[main] = batches(vcsBatch(listOf(commitB)))
+            factLog.onAppend = { if (it.checkpoint != null) cancelRun() }
+
+            start(SelectedSourceKinds(setOf(SourceKind.VCS)))
+            advanceUntilIdle()
+
+            assertEquals(VcsCheckpoint(main, commitB), factLog.appended.last().checkpoint)
+            assertEquals(
+                listOf(SourceKindProgress(SourceKind.VCS, KindState.DONE, 1, null, startedAt)),
+                registry.snapshots.last().kinds,
+            )
+            val summary = registry.summaries.single()
+            assertEquals(RunEnd.CANCELLED, summary.end)
+            assertEquals(IndexWindow.AllHistory, summary.sources.single().rangeExamined)
+            assertEquals(emptySet(), summary.kindsNotRead)
+        }
+
+    @Test
+    fun `a Call outcome that the update with the answer of a Cancellation records ends the run as Failed`() =
+        runTest {
+            project = Project(projectId, listOf(webIssues))
+            its.sequences[webIssues.id] =
+                FakeBatches(
+                    listOf(
+                        { CallResult.Success(itemBatch(webIssues, EntityKind.ISSUE, "#1")) },
+                        { CallResult.Failure(CallOutcome.Unauthorized) },
+                    ),
+                )
+            val reason = "Source web-issues answered with the Call outcome Unauthorized, which ends the Indexing Run"
+            registry.onUpdate = { snapshot -> if (reason in snapshot.warnings && !registry.cancellationRecorded) cancelRun() }
+
+            start(SelectedSourceKinds(setOf(SourceKind.ITS)))
+            advanceUntilIdle()
+
+            assertTrue(registry.cancellationRecorded)
+            val summary = registry.summaries.single()
+            assertEquals(RunEnd.FAILED, summary.end)
+            assertEquals(reason, summary.failureReason)
+            assertTrue(registry.snapshots.none { snapshot -> snapshot.kinds.any { it.state == KindState.CANCELLED } })
+        }
+
+    @Test
+    fun `when the last update of a cancelled run answers that the Run lease is lost, the run finishes nothing`() =
+        runTest {
+            project = Project(projectId, listOf(webIssues))
+            its.sequences[webIssues.id] =
+                batches(itemBatch(webIssues, EntityKind.ISSUE, "#1"), itemBatch(webIssues, EntityKind.ISSUE, "#2"))
+            factLog.onAppend = { if (factLog.appended.isEmpty()) cancelRun() }
+            registry.onUpdate = { snapshot -> if (snapshot.kinds.any { it.state == KindState.CANCELLED }) registry.interrupted = true }
+
+            start(SelectedSourceKinds(setOf(SourceKind.ITS)))
+            advanceUntilIdle()
+
+            assertEquals("snapshot", calls.last())
+            assertEquals(emptyList(), registry.summaries)
+            assertEquals(1, factLog.appended.size)
+        }
+
+    @Test
+    fun `when the last update of a cancelled run throws, the run ends as Failed and core throws the exception again`() {
+        val error =
+            assertFailsWith<IllegalStateException> {
+                runTest {
+                    project = Project(projectId, listOf(webIssues))
+                    its.sequences[webIssues.id] =
+                        batches(itemBatch(webIssues, EntityKind.ISSUE, "#1"), itemBatch(webIssues, EntityKind.ISSUE, "#2"))
+                    factLog.onAppend = { if (factLog.appended.isEmpty()) cancelRun() }
+                    registry.onUpdate = { snapshot ->
+                        if (snapshot.kinds.any { it.state == KindState.CANCELLED }) throw IllegalStateException("connection lost")
+                    }
+
+                    start(SelectedSourceKinds(setOf(SourceKind.ITS)))
+                    advanceUntilIdle()
+
+                    val summary = registry.summaries.single()
+                    assertEquals(RunEnd.FAILED, summary.end)
+                    assertEquals("java.lang.IllegalStateException: connection lost", summary.failureReason)
+                }
+            }
+        assertEquals("connection lost", error.message)
+    }
+
+    /**
+     * Runs web-issues over [issues], whose close throws, and checks that the run ends as Failed with the exception of the close and
+     * that `core` throws the exception again. `core` closes the sequence when a Call outcome or a Cancellation stops the run.
+     */
+    private fun assertCloseFailsTheStoppedRun(
+        issues: FakeBatches<ItemBatch>,
+        givenStop: () -> Unit = {},
+    ) {
+        issues.onClose = { throw IllegalStateException("connection reset") }
+        val error =
+            assertFailsWith<IllegalStateException> {
+                runTest {
+                    project = Project(projectId, listOf(webIssues))
+                    its.sequences[webIssues.id] = issues
+                    givenStop()
+
+                    start(SelectedSourceKinds(setOf(SourceKind.ITS)))
+                    advanceUntilIdle()
+
+                    val summary = registry.summaries.single()
+                    assertEquals(RunEnd.FAILED, summary.end)
+                    assertEquals("java.lang.IllegalStateException: connection reset", summary.failureReason)
+                    assertEquals(1, factLog.appended.size)
+                }
+            }
+        assertEquals("connection reset", error.message)
+    }
+
+    @Test
+    fun `when the close of a sequence throws after a Cancellation, the run ends as Failed and core throws the exception again`() =
+        assertCloseFailsTheStoppedRun(
+            batches(itemBatch(webIssues, EntityKind.ISSUE, "#1"), itemBatch(webIssues, EntityKind.ISSUE, "#2")),
+        ) { factLog.onAppend = { if (factLog.appended.isEmpty()) cancelRun() } }
+
+    @Test
+    fun `when the close of a sequence throws after a Call outcome, the run ends as Failed and core throws the exception again`() =
+        assertCloseFailsTheStoppedRun(
+            FakeBatches(
+                listOf(
+                    { CallResult.Success(itemBatch(webIssues, EntityKind.ISSUE, "#1")) },
+                    { CallResult.Failure(CallOutcome.Unauthorized) },
+                ),
+            ),
+        )
+
+    @Test
+    fun `when the close of a sequence throws a CancellationException after a Cancellation, the run ends as Failed`() =
+        runTest {
+            project = Project(projectId, listOf(webIssues))
+            val issues = batches(itemBatch(webIssues, EntityKind.ISSUE, "#1"), itemBatch(webIssues, EntityKind.ISSUE, "#2"))
+            issues.onClose = { throw CancellationException("the client closed") }
+            its.sequences[webIssues.id] = issues
+            factLog.onAppend = { if (factLog.appended.isEmpty()) cancelRun() }
+
+            start(SelectedSourceKinds(setOf(SourceKind.ITS)))
+            advanceUntilIdle()
+
+            val summary = registry.summaries.single()
+            assertEquals(RunEnd.FAILED, summary.end)
+            assertEquals("java.util.concurrent.CancellationException: the client closed", summary.failureReason)
+            assertEquals(1, factLog.appended.size)
+        }
+
+    @Test
+    fun `a Cancellation that the update at the start of a Source answers stops the run before the Source reads`() =
+        runTest {
+            project = Project(projectId, listOf(webIssues))
+            its.sequences[webIssues.id] = batches(itemBatch(webIssues, EntityKind.ISSUE, "#1"))
+            registry.onUpdate = { snapshot -> if (snapshot.kind(SourceKind.ITS).state == KindState.READING) cancelRun() }
+
+            start(SelectedSourceKinds(setOf(SourceKind.ITS)))
+            advanceUntilIdle()
+
+            assertEquals(emptyList(), reads)
+            assertEquals(emptyList(), factLog.appended)
+            assertEquals(RunEnd.CANCELLED, registry.summaries.single().end)
         }
 
     // The Run lease: `CONTEXT.md`, Run lease; ADR 0002, amendment "lost Run lease".

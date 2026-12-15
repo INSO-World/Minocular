@@ -93,6 +93,10 @@ class FakeBatches<T>(
     var closed = false
         private set
 
+    /** Runs at each close: it may throw, as an adapter that cannot free its connection does. */
+    @Volatile
+    var onClose: () -> Unit = {}
+
     private val taken = AtomicInteger()
 
     /** The number of steps that `core` took, that is, the number of batches that `core` asked the sequence for. */
@@ -107,6 +111,7 @@ class FakeBatches<T>(
 
     override fun close() {
         closed = true
+        onClose()
     }
 }
 
@@ -124,7 +129,9 @@ data class Read(
 /**
  * A RunRegistry of one Project that holds the Run lease of the active Indexing Run. A later begin of another Indexing Run marks
  * the run Interrupted only when the Run lease has expired ([laterBegin]); from then on, each update of the run snapshot answers
- * LEASE_LOST and each finish throws (`ports.md`, row `RunRegistry`; ADR 0002, amendment "lost Run lease").
+ * LEASE_LOST and each finish throws (`ports.md`, row `RunRegistry`; ADR 0002, amendment "lost Run lease"). A Cancellation of the
+ * active Indexing Run, while its Run lease holds, answers Cancelling; from then on, each update of the run snapshot answers
+ * CANCELLATION_REQUESTED (ADR 0002, amendment "Blob content and Cancellation").
  */
 class FakeRunRegistry(
     private val calls: MutableList<String>,
@@ -161,6 +168,13 @@ class FakeRunRegistry(
     @Volatile
     var interrupted = false
 
+    /** True once a Cancellation of the active Indexing Run is recorded. */
+    @Volatile
+    var cancellationRecorded = false
+
+    /** The arguments of each request of a Cancellation, also of a request that answers NotActive. */
+    val cancellations = concurrentList<Pair<IndexingRunId, Instant>>()
+
     val begins = concurrentList<Begin>()
     val snapshots = concurrentList<RunSnapshot>()
     val leases = concurrentList<RunLease>()
@@ -172,6 +186,10 @@ class FakeRunRegistry(
 
     @Volatile
     private var lease: RunLease? = null
+
+    /** The id of the active Indexing Run: set by a begin that answers Started, and cleared by its finish. */
+    @Volatile
+    private var active: IndexingRunId? = null
 
     /** A later begin of another Indexing Run of the Project at the current time of the Clock. Returns whether the run is Interrupted. */
     fun laterBegin(): Boolean {
@@ -190,7 +208,7 @@ class FakeRunRegistry(
         calls += "begin"
         begins += Begin(projectId, kinds, mode, window, resetCode, lease)
         this.lease = lease
-        return answer ?: RunStart.Started(runId, window ?: storedWindow)
+        return answer ?: RunStart.Started(runId, window ?: storedWindow).also { active = it.runId }
     }
 
     override fun updateSnapshot(
@@ -205,7 +223,7 @@ class FakeRunRegistry(
             snapshots += snapshot
             leases += lease
             this.lease = lease
-            return RunControl.CONTINUE
+            return if (cancellationRecorded) RunControl.CANCELLATION_REQUESTED else RunControl.CONTINUE
         } finally {
             parallelUpdates.decrementAndGet()
         }
@@ -216,6 +234,7 @@ class FakeRunRegistry(
         check(!interrupted) { "Indexing Run ${summary.runId.value} is not active any more" }
         finishFailure?.let { throw it }
         summaries += summary
+        active = null
     }
 
     override fun beginRebuild(
@@ -223,10 +242,18 @@ class FakeRunRegistry(
         lease: RunLease,
     ): RebuildStart = error(NOT_USED)
 
+    /** Records the Cancellation only for the active Indexing Run whose Run lease holds at [requestedAt]. */
     override fun requestCancellation(
         runId: IndexingRunId,
         requestedAt: Instant,
-    ): CancelResult = error(NOT_USED)
+    ): CancelResult {
+        calls += "cancel"
+        cancellations += runId to requestedAt
+        val leaseHolds = lease?.until?.isAfter(requestedAt) ?: false
+        if (runId != active || interrupted || !leaseHolds) return CancelResult.NotActive
+        cancellationRecorded = true
+        return CancelResult.Cancelling
+    }
 
     override fun finishRebuild(
         rebuildId: RebuildId,

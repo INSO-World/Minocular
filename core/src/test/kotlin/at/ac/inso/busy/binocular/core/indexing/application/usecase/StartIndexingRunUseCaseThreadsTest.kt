@@ -2,11 +2,14 @@ package at.ac.inso.busy.binocular.core.indexing.application.usecase
 
 import at.ac.inso.busy.binocular.core.indexing.domain.CallOutcome
 import at.ac.inso.busy.binocular.core.indexing.domain.CallResult
+import at.ac.inso.busy.binocular.core.indexing.domain.CancelResult
 import at.ac.inso.busy.binocular.core.indexing.domain.IndexWindow
 import at.ac.inso.busy.binocular.core.indexing.domain.ItemBatch
+import at.ac.inso.busy.binocular.core.indexing.domain.KindState
 import at.ac.inso.busy.binocular.core.indexing.domain.RefHead
 import at.ac.inso.busy.binocular.core.indexing.domain.RunEnd
 import at.ac.inso.busy.binocular.core.indexing.domain.RunMode
+import at.ac.inso.busy.binocular.core.indexing.domain.RunSnapshot
 import at.ac.inso.busy.binocular.core.indexing.domain.RunStart
 import at.ac.inso.busy.binocular.core.indexing.domain.SelectedSourceKinds
 import at.ac.inso.busy.binocular.core.indexing.domain.VcsBatch
@@ -44,6 +47,7 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -340,6 +344,165 @@ class StartIndexingRunUseCaseThreadsTest {
     }
 
     @Test
+    fun `on 4 threads, a Cancellation stops each Source before its next append, and the cancelled run counts every stored batch`() {
+        // `indexing.md`, section "Cancellation". A second process records the Cancellation once the run has stored 12 batches and each
+        // Source has stored at least 1; each update from this one on answers that a Cancellation is recorded.
+        four.forEach { give(it, 10_000) }
+        val cancel = CancelIndexingRunUseCase(registry, clock)
+        val atCancellation = AtomicReference<Map<SourceId, Int>>()
+        registry.onUpdate = {
+            if (!registry.cancellationRecorded && factLog.appended.size >= 12 && four.all { factLog.appends(it.id) >= 1 }) {
+                atCancellation.set(factLog.appendCounts())
+                assertEquals(CancelResult.Cancelling, cancel.cancel(runId))
+            }
+        }
+
+        TestThreads(4).use { threads ->
+            start(threads, Project(projectId, four))
+            threads.awaitIdle()
+
+            val summary = registry.summaries.single()
+            assertEquals(RunEnd.CANCELLED, summary.end)
+            // A Source that began its append before the Cancellation may finish that append; no Source begins an append after it.
+            four.forEach { source ->
+                val before = checkNotNull(atCancellation.get()).getValue(source.id)
+                val after = factLog.appends(source.id)
+                assertTrue(after <= before + 1, "${source.id.value} stored $after batches, $before of them before the Cancellation")
+            }
+            // Each batch holds 2 items, and the Run summary counts every stored batch, also a batch that ended after the Cancellation.
+            assertEquals(four.map { it.id to 2L * factLog.appends(it.id) }, summary.sources.map { it.sourceId to it.itemsExamined })
+            assertEquals(
+                setOf(KindState.CANCELLED),
+                registry.snapshots
+                    .last()
+                    .kinds
+                    .map { it.state }
+                    .toSet()
+            )
+            assertTrue(factLog.appended.none { it.checkpoint is VcsCheckpoint })
+            assertTrue(sequences.values.all { it.closed })
+            assertEquals(emptyList(), threads.uncaught)
+        }
+    }
+
+    @Test
+    fun `on 2 threads, a Call outcome that a Source receives after the Cancellation adds no warning, and the run ends as Cancelled`() {
+        // `indexing.md`, section "Cancellation": web-issues begins the call of its batch 2 and waits in the call. The next update of
+        // backend-git after a stored batch of backend-git records the Cancellation, and web-issues then receives Unauthorized. Without
+        // a stored batch, the first update of backend-git could record the Cancellation before backend-git opens its Walk.
+        // backend-git holds more batches than it can store before web-issues begins its batch 2, also when the thread of web-issues
+        // starts late, so an update of backend-git always follows the begin of that call. The Cancellation stops backend-git.
+        val inCall = CountDownLatch(1)
+        val cancelled = CountDownLatch(1)
+        give(backendGit, 1_000_000)
+        give(webIssues, 10) { n ->
+            if (n == 2) {
+                inCall.countDown()
+                check(cancelled.await(10, TimeUnit.SECONDS)) { "no Cancellation within 10 s" }
+                CallOutcome.Unauthorized
+            } else {
+                null
+            }
+        }
+        val cancel = CancelIndexingRunUseCase(registry, clock)
+        registry.onUpdate = {
+            if (inCall.count == 0L && factLog.appends(backendGit.id) >= 1 && !registry.cancellationRecorded) {
+                assertEquals(CancelResult.Cancelling, cancel.cancel(runId))
+                cancelled.countDown()
+            }
+        }
+
+        TestThreads(2).use { threads ->
+            start(threads, Project(projectId, listOf(backendGit, webIssues)))
+            threads.awaitIdle()
+
+            val summary = registry.summaries.single()
+            assertEquals(RunEnd.CANCELLED, summary.end)
+            assertNull(summary.failureReason)
+            assertTrue(registry.snapshots.none { snapshot -> snapshot.warnings.any { "Unauthorized" in it } })
+            assertEquals(2, sequences.getValue(webIssues.id).stepsTaken)
+            assertTrue(sequences.values.all { it.closed })
+            assertEquals(emptyList(), threads.uncaught)
+        }
+    }
+
+    /**
+     * Runs backend-git and web-issues on 2 threads. web-issues waits in the append of its batch 2 until [stopRun], which runs on the
+     * thread of backend-git, has stopped the run and the task that stopped the run has ended. The append then throws. Returns the last
+     * run snapshot.
+     */
+    private fun appendThatThrowsAfter(stopRun: (inAppend: CountDownLatch, stopped: () -> Unit) -> Unit): RunSnapshot {
+        val inAppend = CountDownLatch(1)
+        val stoppingTask = AtomicReference<Long>()
+        give(webIssues, 10)
+
+        TestThreads(2).use { threads ->
+            stopRun(inAppend) { stoppingTask.set(threads.currentTask()) }
+            factLog.onAppend = { batch ->
+                if (batch.sourceId() == webIssues.id && factLog.appends(webIssues.id) == 1) {
+                    inAppend.countDown()
+                    awaitUntil { stoppingTask.get() != null }
+                    threads.awaitEnd(stoppingTask.get())
+                    throw IllegalStateException("disk full")
+                }
+            }
+
+            start(threads, Project(projectId, listOf(backendGit, webIssues)))
+            threads.awaitIdle()
+
+            val summary = registry.summaries.single()
+            assertEquals(RunEnd.FAILED, summary.end)
+            assertEquals("java.lang.IllegalStateException: disk full", summary.failureReason)
+            assertEquals(listOf("disk full"), threads.uncaught.map { it.message })
+            assertEquals(1, factLog.appends(webIssues.id))
+            assertTrue(sequences.values.all { it.closed })
+        }
+        return registry.snapshots.last()
+    }
+
+    @Test
+    fun `on 2 threads, an exception of a port after a Cancellation ends the run as Failed, and core throws the exception again`() {
+        // `indexing.md`, section "Cancellation", and ADR 0007, row 3. The update after batch 2 of backend-git records the Cancellation.
+        val cancel = CancelIndexingRunUseCase(registry, clock)
+        val last =
+            appendThatThrowsAfter { inAppend, stopped ->
+                give(backendGit, 10) { n ->
+                    if (n == 2) check(inAppend.await(10, TimeUnit.SECONDS)) { "web-issues did not reach its batch 2 within 10 s" }
+                    null
+                }
+                registry.onUpdate = {
+                    if (factLog.appends(backendGit.id) == 2 && !registry.cancellationRecorded) {
+                        assertEquals(CancelResult.Cancelling, cancel.cancel(runId))
+                        stopped()
+                    }
+                }
+            }
+
+        assertEquals(2, factLog.appends(backendGit.id))
+        assertTrue(last.kinds.none { it.state == KindState.CANCELLED })
+    }
+
+    @Test
+    fun `on 2 threads, an exception of a port after a Call outcome is the reason of the failure, and core throws the exception again`() {
+        // `indexing.md`, section "Cancellation", and ADR 0007, row 3. The warning of the Call outcome stays in the run snapshot.
+        val last =
+            appendThatThrowsAfter { inAppend, stopped ->
+                give(backendGit, 10) { n ->
+                    if (n == 2) {
+                        check(inAppend.await(10, TimeUnit.SECONDS)) { "web-issues did not reach its batch 2 within 10 s" }
+                        stopped()
+                        CallOutcome.Unauthorized
+                    } else {
+                        null
+                    }
+                }
+            }
+
+        assertEquals(1, factLog.appends(backendGit.id))
+        assertTrue("Source backend-git answered with the Call outcome Unauthorized, which ends the Indexing Run" in last.warnings)
+    }
+
+    @Test
     fun `on 2 threads, a Walk that ends after the Run lease is lost appends no Checkpoint of its Ref`() {
         // ADR 0002, amendment "lost Run lease": `core` appends nothing more, also not the Checkpoint of a Ref whose Walk has ended.
         // backend-git stores its only batch of main, and the Walk of main then ends only once an update of web-issues has answered
@@ -360,9 +523,11 @@ class StartIndexingRunUseCaseThreadsTest {
             )
         vcs.walks[main] = walk
         sequences[backendGit.id] = walk
-        // web-issues reads its only batch once the update after the batch of backend-git is stored.
+        // web-issues reads its only batch once the update after the batch of backend-git is stored. The condition reads a copy of the
+        // snapshots, because backend-git adds snapshots while web-issues waits.
+        val firstBatchStored = { snapshot: RunSnapshot -> snapshot.kinds.any { it.kind == SourceKind.VCS && it.itemsRead == 1L } }
         give(webIssues, 1) {
-            awaitUntil { registry.snapshots.any { snapshot -> snapshot.kinds.any { it.kind == SourceKind.VCS && it.itemsRead == 1L } } }
+            awaitUntil { registry.snapshots.toList().any(firstBatchStored) }
             null
         }
         registry.onUpdate = {
