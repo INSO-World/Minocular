@@ -2,7 +2,8 @@
 name: complete-ticket
 description: >
   Runs the local gate (Maven `verify`, PIT where it applies) and reviews by fresh agents
-  (drift, integration tests, docs-only use), then commits and opens a draft pull request into
+  (the branch review of the skill `review-branch`, integration tests, docs-only use), then
+  commits and opens a draft pull request into
   `develop` with the proof of the definition of done. Stops before the pull request when the
   gate is red.
 
@@ -14,7 +15,7 @@ description: >
 
 Check the work, commit it, open the pull request. The gate is **hard**: when a gate command
 fails, stop, show the output and ask the user to fix it. The user decides on the findings of
-the drift review and the docs-only review; the findings of the integration test review follow
+the branch review and the docs-only review; the findings of the integration test review follow
 the definition of done.
 
 This skill is fast feedback. CI and the reviewer of the pull request stay the authority
@@ -108,38 +109,21 @@ Done when the gate, and PIT where it applies, succeed. On any other failure, sto
 ## Step 5: Reviews by fresh agents
 
 Start every review that applies in one message, in parallel (`Agent` tool,
-`subagent_type: "general-purpose"`). A fresh agent has not seen the work, so send it the
-prompt alone, without a summary of this session.
+`subagent_type: "general-purpose"`): the reviewers of 5a, and the agents of 5b and 5c. A fresh
+agent has not seen the work, so send it the prompt alone, without a summary of this session.
 
-### 5a: Drift review (every pull request)
+### 5a: Branch review (every pull request)
 
-```
-Review the branch against <remote>/develop for Binocular. Read the diff with
-`git diff <remote>/develop...HEAD`, the uncommitted changes (`git diff HEAD`) and the new
-files (`git ls-files --others --exclude-standard`).
+Run the skill [`review-branch`](../review-branch/SKILL.md) in this session, not in an agent:
+an agent cannot start agents of its own, and `review-branch` starts its reviewers. This session
+is the lead of `review-branch`:
 
-For each touched module, read the docs that the section "Docs" of the module's AGENTS.md
-names, and check the diff against them. Also check the diff against:
-- the section "Definition of done" of docs/project/engineering-practices.md and the sections
-  after it, for the layers <layers from Step 3>;
-- the section "Testing" of the same file;
-- the root AGENTS.md, table "Where things are owned": a meaning written into a second home
-  is a finding.
+1. Run its Steps 1 and 2.
+2. Start the reviewers of its Step 3 in the message that starts the agents of 5b and 5c.
+3. Run its Steps 4 to 7: group D, the merge, the verification of every finding and the report.
+   In its table "Definition of done", the gate of Step 4 of this skill is the proof of point P1.
 
-Drift is defined in docs/project/engineering-practices.md, section "Drift between the docs
-and the code". For each drift, write a drift report with the fields of the table in that
-section. Fix nothing; you only report.
-
-Also flag tests that pass whatever the application code does (they test Kotlin, Spring or
-the mock, not Binocular), files that look like secrets, and new dependencies that are not at
-the latest version without a one-line justification in a commit body.
-
-Report a punch list, each finding with file:line:
-- BLOCKER: drift, or a Definition of done item that is not met.
-- SHOULD-FIX: likely wrong, not blocking.
-- NOTE: worth knowing, no action asked.
-Drift reports go below the list. At most 400 words plus the drift reports.
-```
+The reviewers and the verifiers report and fix nothing.
 
 ### 5b: Integration test review (when an integration test was added or changed)
 
@@ -173,7 +157,9 @@ Show each report to the user verbatim.
 
 - 5a: with a BLOCKER, ask: fix first, or open the pull request anyway. A drift report goes to
   the user, who decides as the drift procedure says; you change neither the doc nor the code
-  for it.
+  for it. A SHOULD-FIX and a NIT need the decision of the user too: fix, keep open, or reject
+  with a reason. A NOTE asks for no action. A refuted finding needs no outcome; the user may
+  still take it up.
 - 5b: follow the numbered steps of "Integration test review". After new or changed tests,
   run Step 4 again before the second check.
 - 5c: fix each doc finding with the skill `write-docs`, unless the user rejects it.
@@ -224,7 +210,9 @@ The body holds:
 - the gate results of Step 4 and the findings of Step 5 that stay open;
 - **Definition of done**: one entry per point of every layer that applies, with the status and
   the proof as the section "Definition of done" says, read from `engineering-practices.md` at
-  run time. A point with the status "pending" is an unchecked checkbox.
+  run time. Start from the table "Definition of done" of the report of Step 5a, and update each
+  point that a fix after the review changed. A point with the status "pending" is an unchecked
+  checkbox.
 
 Done when `gh` printed the pull request URL.
 
