@@ -28,10 +28,11 @@ The docs fix the scope of the program, so every sentence must have exactly one r
 4. **State conditions, values and bounds.** Write "when no Source of the Project holds a Fact or a Checkpoint", not "when the Project is empty" without that definition. Give units, inclusive or exclusive ends, time zones and counts. Replace "normally", "usually", "mostly", "small", "large", "fast", "recent", "soon" and "etc." with the condition or the number.
 5. **Say who acts and what happens.** Name the actor (the user, `core`, the CLI, the store) in each sentence about behaviour, and use active voice. Write "`core` rejects the run" instead of "the run is rejected".
 6. **Give each decision one home and cite it.** Link to the ADR, glossary entry or diagram that owns a statement (see the ownership table in the root `AGENTS.md`). Never restate a decision in different words elsewhere. One exception: a human-facing file may summarise a rule in one sentence when a link to the owner follows at once (STE rule 6 below).
-7. **Use normative words with their fixed meanings.** "Must" is a requirement, "must not" a prohibition, "may" a permission, "is" a fact. A statement that is a proposal says so ("Proposal:") until the team accepts it.
+7. **Use normative words with their fixed meanings.** "Must" is a requirement, "must not" a prohibition, "may" a permission, "is" a fact. A statement that is a proposal says so with the marker of rule 11, for example "Proposal (BF, 2026-12-18):", until the team accepts it.
 8. **Put examples next to the rule, with concrete values.** Use real dates, names and counts (`--until 2024-12-31` becomes `2025-01-01T00:00Z`).
 9. **Mark what is undecided.** Write "Undecided:" with the question and the trigger that settles it. Never leave a gap that a reader could fill with a guess.
 10. **Write cardinalities in UML notation.** Every UML diagram, and every other diagram that states how many things of one kind relate to things of another kind, writes each cardinality as a UML multiplicity: `1`, `0..1`, `0..*`, `1..*`, or a range such as `2..5`. Never use crow's-foot symbols and never words such as "exactly 1", "1 or more" or "0 or more". In Mermaid, draw a class or entity diagram as a `classDiagram` with the multiplicity at each end of each line, for example `FileChange "0..*" --> "1" Commit : changed in`; in a `flowchart`, end the label of a line with the multiplicity at the target, for example `binds 1..*`.
+11. **Sign each new proposal and each new decision.** Each marker "Proposal" or "Decision" that a change adds starts its parenthesis with the short name of each person who proposes or decides, and ends the parenthesis with the date. A role, a meeting or an issue may stand between the short names and the date. Examples: `Proposal (BF, 2026-12-18):`, `Decision (MS, Product Owner, 2026-12-02, issue #7):`, `Decision (BF, MS, review meeting, 2026-11-24):`. The table in [`engineering-practices.md`](../../../docs/project/engineering-practices.md), section "Short names", is the one home of the short names. A person without a row adds the row in the change that first uses the short name of the person. An agent writes the short name of the human who gave the task. A marker that a change added before 2026-12-18 keeps its form: nobody adds a short name to the marker, also when a change edits the sentence of the marker.
 
 ## Human-facing files
 
@@ -41,7 +42,7 @@ These files are for people: the root `README.md`, `docs/README.md`, every module
 2. Use the simple present tense and the active voice. Use articles (`the`, `a`).
 3. One word means one thing: the glossary term, never a synonym.
 4. Use no idioms, no "etc.", no slang and no marketing words. Use one plain verb instead of a phrasal verb: "start", not "kick off".
-5. Say who does what. `Proposal:` and `Undecided:` stay as in rules 7 and 9.
+5. Say who does what. The markers `Proposal (…):`, `Decision (…):` and `Undecided:` stay as in rules 7, 9 and 11.
 6. A README may summarise a rule or a term in one sentence when a link to the owner follows at once. The owner wins when the two differ.
 
 There is no approved-word list and no formal STE checker.
@@ -56,8 +57,9 @@ There is no approved-word list and no formal STE checker.
 | `POINTER` | "same", "the latter", "as above", "the old one" or "the other". | Rule 1 |
 | `ROW` | A table row that starts with "Same", "As before" or "Ditto". | Rule 2 |
 | `CARDINALITY` | In a Mermaid block, a crow's-foot symbol, "exactly 1", "0 or more" or "1 or more". | Rule 10 |
+| `UNSIGNED` | A new marker "Proposal" or "Decision" before a colon or a parenthesis that names no short name of the table in `engineering-practices.md`, section "Short names". A marker is new when its date is 2026-12-18 or later, or when the marker has no date and the file holds more copies of the marker than at the merge base with `origin/develop`. | Rule 11 |
 
-`VAGUE` and `POINTER` report only a sentence that differs from the merge base with `origin/develop`. The option `--all` makes the script report every sentence. `VAGUE`, `POINTER`, `ROW` and `CARDINALITY` cover `docs/` (without `docs/research/` and `docs/review/`), every `README.md` and every `CONTEXT.md`.
+`VAGUE`, `POINTER` and `UNSIGNED` report only a sentence that differs from the merge base with `origin/develop`. The option `--all` makes the script report every sentence. `VAGUE`, `POINTER`, `UNSIGNED`, `ROW` and `CARDINALITY` cover `docs/` (without `docs/research/` and `docs/review/`), every `README.md` and every `CONTEXT.md`.
 
 The script does not check the words "this", "it", "that" and "those" of rule 1. The script does not check a rule that needs judgement, for example the glossary terms, the actor of a sentence or the one home of a decision. The author checks each of these rules in step 4.
 
