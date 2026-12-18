@@ -6,6 +6,9 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
+/**
+ * Proves the rules of `ReportedOrObserved`, among them invariant 8 of recording.md, section "Invariants".
+ */
 class ReportedOrObservedTest {
     @Test
     fun `a reported fact keeps its statement id and the kind reported`() {
@@ -15,7 +18,7 @@ class ReportedOrObservedTest {
     }
 
     @Test
-    fun `a reported fact with a blank statement id is rejected`() {
+    fun `constructing a Reported fact without the Provider's own id fails to compile or fails at construction`() {
         assertFailsWith<IllegalArgumentException> { ReportedOrObserved.Reported(ProviderStatementId("")) }
     }
 

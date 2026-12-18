@@ -22,6 +22,9 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 
+/**
+ * Proves the rules of `FactBatch`, among them invariant 7 of project.md, section "Invariants".
+ */
 class FactBatchTest {
     private val projectId = ProjectId("backend")
 
@@ -63,7 +66,7 @@ class FactBatchTest {
     }
 
     @Test
-    fun `a batch with one fact of another project is rejected`() {
+    fun `core rejects a batch with a Fact whose Source belongs to another Project than the batch`() {
         assertFailsWith<IllegalArgumentException> { FactBatch(projectId, listOf(aFact(), aFact(project = "frontend"))) }
     }
 

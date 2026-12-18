@@ -10,6 +10,9 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 
+/**
+ * Proves the rules of recording.md, section "Fact identity", and invariant 10 of recording.md, section "Invariants".
+ */
 class FactIdentityTest {
     private val digest = ValueDigest(ByteArray(32) { 7 })
 
@@ -231,16 +234,11 @@ class FactIdentityTest {
     }
 
     @Test
-    fun `invariant 10 - a fact with the empty text and a fact with the absent value have two fact identities`() {
-        val empty =
-            FactIdentity.of(
-                fact(jiraS, shop123, CanonicalAttribute("body"), Value.Text(""), "2026-11-21T09:00:00Z", reported("10060"), "R9")
-            )
-        val absent =
-            FactIdentity.of(
-                fact(jiraS, shop123, CanonicalAttribute("body"), Value.Absent, "2026-11-21T09:00:00Z", reported("10060"), "R9")
-            )
-        assertNotEquals(empty, absent)
+    fun `a Fact with the value "" and a Fact with ∅ have different Fact identities`() {
+        val empty = fact(jiraS, shop123, CanonicalAttribute("body"), Value.Text(""), "2026-11-21T09:00:00Z", reported("10060"), "R9")
+        val absent = fact(jiraS, shop123, CanonicalAttribute("body"), Value.Absent, "2026-11-21T09:00:00Z", reported("10060"), "R9")
+
+        assertNotEquals(FactIdentity.of(empty), FactIdentity.of(absent))
     }
 
     @Test
