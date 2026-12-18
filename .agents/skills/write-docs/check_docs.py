@@ -24,15 +24,20 @@ Warnings (exit 0):
   ROW                          a table row that starts with "Same", "As before" or "Ditto" (rule 2)
   CARDINALITY                  in a Mermaid block, crow's-foot symbols or a cardinality in words
                                (rule 10)
+  UNSIGNED                     a new marker "Proposal" or "Decision" before a colon or a parenthesis
+                               that names no short name of the section "Short names" of
+                               docs/project/engineering-practices.md (rule 11). A marker is new when
+                               its date is 2026-12-18 or later, or when it has no date and the file
+                               holds more copies of it than at the merge base with origin/develop
   NOT CHECKED                  Mermaid blocks that could not be checked because mmdc cannot start;
                                an error with --strict, which CI uses
 
 The script skips the files that git ignores.
 
-VAGUE, POINTER, ROW and CARDINALITY cover docs/ (without research/ and review/), every README.md
-and every CONTEXT.md. VAGUE and POINTER report only a sentence that differs from the merge base
-with origin/develop; --all reports every sentence. VAGUE and POINTER skip code and text in double
-quotes. They match words, not meaning, so a reader decides each hit. The script does not check
+VAGUE, POINTER, UNSIGNED, ROW and CARDINALITY cover docs/ (without research/ and review/), every
+README.md and every CONTEXT.md. VAGUE, POINTER and UNSIGNED report only a sentence that differs from
+the merge base with origin/develop; --all reports every sentence. VAGUE, POINTER and UNSIGNED skip
+code and text in double quotes. They match words, not meaning, so a reader decides each hit. The script does not check
 "this", "it", "that" and "those" (rule 1), or the writing rules that need judgement.
 
 --changed limits the Mermaid check to the Markdown files that differ from origin/develop or HEAD.
@@ -49,6 +54,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections import Counter
 
 MODULE_FILES = ("README.md", "AGENTS.md", "CONTEXT.md", "CLAUDE.md")
 MODULES_DOC = "docs/architecture/modules.md"
@@ -61,6 +67,12 @@ WORD_RULES = [
     ("VAGUE", re.compile(r"\b(?:normally|usually|mostly|small|large|fast|recent|soon)\b|\betc\.", re.I)),
     ("POINTER", re.compile(r"\b(?:same|the latter|as above|the old one|the other)\b", re.I)),
 ]
+SHORT_NAMES_DOC = "docs/project/engineering-practices.md"
+# A marker with a parenthesis, such as "Proposal (BF, 2026-12-18):", or without one, such as "Decision:".
+MARKER = re.compile(r"\b(?:Proposal|Decision)(?:\s*\(([^)]*)\)|:)")
+MARKER_DATE = re.compile(r"\b\d{4}-\d{2}(?:-\d{2})?\b")
+# Rule 11 binds the markers from this date on; an older marker keeps its form.
+SIGNED_FROM = "2026-12-18"
 WORD_CARDINALITY = re.compile(r"\bexactly 1\b|\b[01] or more\b", re.I)
 CROWS_FOOT = re.compile(r"(?:\|\||\|o|\}o|\}\|)(?:--|\.\.)|(?:--|\.\.)(?:\|\||o\||o\{|\|\{)")
 HUMAN_FILES = ["README.md", "docs/README.md", "docs/architecture/how-indexing-works.md",
@@ -242,23 +254,51 @@ def in_rule_scope(root: pathlib.Path, path: pathlib.Path) -> bool:
     return parts[0] == "docs" or "docs" in parts[:-1] or path.name in ("README.md", "CONTEXT.md")
 
 
-def old_sentences(root: pathlib.Path, path: pathlib.Path, base: str) -> set[str]:
-    """The sentences of the file at the commit `base`; empty when the file did not exist there."""
+def old_text(root: pathlib.Path, path: pathlib.Path, base: str) -> str:
+    """The file at the commit `base`; empty when `base` is empty or the file did not exist there."""
     if not base:
-        return set()
+        return ""
     out = git("show", f"{base}:{path.relative_to(root).as_posix()}", cwd=root)
-    if out.returncode != 0:
-        return set()
-    return {s for _, unit in text_units(out.stdout) for s in split_sentences(unit)}
+    return out.stdout if out.returncode == 0 else ""
+
+
+def without_code(sentence: str) -> str:
+    # Code and quoted text name a word; they do not use the word.
+    return re.sub(r'`[^`]*`|"[^"]*"', "…", sentence)
+
+
+def marker_counts(text: str) -> Counter[str]:
+    """How often each marker "Proposal" or "Decision" occurs in the text, outside code and quotes."""
+    return Counter(m.group(0) for _, unit in text_units(text) for s in split_sentences(unit)
+                   for m in MARKER.finditer(without_code(s)))
+
+
+def is_new_marker(marker: re.Match[str], old: Counter[str], new: Counter[str]) -> bool:
+    date = MARKER_DATE.search(marker.group(1) or "")
+    if date:
+        return date.group(0) >= SIGNED_FROM
+    return new[marker.group(0)] > old[marker.group(0)]
+
+
+def short_names(root: pathlib.Path) -> set[str]:
+    """The short names in the first column of the table of the section "Short names" of SHORT_NAMES_DOC."""
+    doc = root / SHORT_NAMES_DOC
+    text = doc.read_text(encoding="utf-8") if doc.exists() else ""
+    section = re.search(r"^## Short names\n(.*?)(?=^## |\Z)", text, flags=re.S | re.M)
+    return set(re.findall(r"^\|\s*([A-Z]{2,4})\s*\|", section.group(1), flags=re.M)) if section else set()
 
 
 def check_words(root: pathlib.Path, md_files: list[pathlib.Path], check_all: bool) -> int:
     warnings = 0
-    # Without origin/develop, `base` is empty and every sentence counts as new.
-    base = "" if check_all else git("merge-base", "origin/develop", "HEAD", cwd=root).stdout.strip()
+    names = short_names(root)
+    # Without origin/develop, `merge_base` is empty and every sentence and every marker counts as new.
+    merge_base = git("merge-base", "origin/develop", "HEAD", cwd=root).stdout.strip()
     for f in (p for p in md_files if in_rule_scope(root, p)):
         content = f.read_text(encoding="utf-8")
-        old = old_sentences(root, f, base)
+        before = old_text(root, f, merge_base)
+        # --all treats every sentence as new; the age of a marker still comes from the merge base.
+        old = set() if check_all else {s for _, unit in text_units(before) for s in split_sentences(unit)}
+        old_markers, new_markers = marker_counts(before), marker_counts(content)
         for kind, unit in text_units(content):
             if unit.startswith("_Avoid_"):
                 continue
@@ -268,12 +308,16 @@ def check_words(root: pathlib.Path, md_files: list[pathlib.Path], check_all: boo
             for sentence in split_sentences(unit):
                 if sentence in old:
                     continue
-                # Code and quoted text name a word; they do not use the word.
-                bare = re.sub(r'`[^`]*`|"[^"]*"', "…", sentence)
+                bare = without_code(sentence)
                 for label, pattern in WORD_RULES:
                     for match in pattern.finditer(bare):
                         context = bare[max(0, match.start() - 40):match.end() + 40]
                         warn(f'{label} "{match.group(0)}"', root, f, context)
+                        warnings += 1
+                for match in MARKER.finditer(bare):
+                    signed = set(re.findall(r"\b[A-Z]{2,4}\b", match.group(1) or "")) & names
+                    if not signed and is_new_marker(match, old_markers, new_markers):
+                        warn(f'UNSIGNED "{match.group(0)}"', root, f, bare[match.start():match.end() + 60])
                         warnings += 1
         for block in re.findall(r"```mermaid\n(.*?)```", content, flags=re.S):
             for line in block.splitlines():

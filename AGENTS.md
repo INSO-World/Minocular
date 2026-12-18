@@ -70,7 +70,7 @@ request; `pit.yml` runs PIT on the changed classes of each pull request and on a
 | Architecture views that span modules (Mermaid) | [`docs/architecture/`](./docs/architecture/) |
 | What a module is, what it does and does not do, where its code goes, how to build and test it, every rule that people and agents share, and the diagrams of the inside of the module | The `README.md` of the module. The module `AGENTS.md` imports it with `@README.md`, so agents load it too. |
 | Where to start reading, and what each folder of `docs/` holds | [`README.md`](./README.md) and [`docs/README.md`](./docs/README.md); both link and own no decision |
-| Working agreements: commit format, testing, definition of ready, definition of done | [`docs/project/engineering-practices.md`](./docs/project/engineering-practices.md) |
+| Working agreements: commit format, testing, definition of ready, definition of done, the short names of the people who propose or decide | [`docs/project/engineering-practices.md`](./docs/project/engineering-practices.md) |
 | Roadmap and phased plan | [`docs/project/roadmap.md`](./docs/project/roadmap.md); the kickoff steps in [`docs/project/kickoff.md`](./docs/project/kickoff.md) until each open item is done or has an issue |
 | Product vision, stakeholders, story map and rough backlog | [`docs/project/vision.md`](./docs/project/vision.md), [`stakeholders.md`](./docs/project/stakeholders.md), [`story-map.md`](./docs/project/story-map.md) |
 | Rules for writing docs: precise, unambiguous wording, STE for human-facing files, where a doc goes, the doc checks | The skill `write-docs`: [`SKILL.md`](./.agents/skills/write-docs/SKILL.md) |
