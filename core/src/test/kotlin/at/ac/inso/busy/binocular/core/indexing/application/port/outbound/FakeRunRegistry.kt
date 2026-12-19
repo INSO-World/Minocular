@@ -18,7 +18,6 @@ import at.ac.inso.busy.binocular.core.project.domain.ProjectId
 import at.ac.inso.busy.binocular.core.recording.domain.IndexingRunId
 import java.time.Clock
 import java.time.Instant
-import java.util.Collections
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -68,6 +67,7 @@ class FakeRunRegistry(
     /** True once a later begin marked the run Interrupted. */
     @Volatile
     var interrupted = false
+        private set
 
     /** The point in time of the Cancellation that the registry recorded for the active Indexing Run, or null. */
     @Volatile
@@ -77,10 +77,10 @@ class FakeRunRegistry(
     /** True once a Cancellation of the active Indexing Run is recorded. */
     val cancellationRecorded: Boolean get() = cancellationRequestedAt != null
 
-    val begins = synchronizedList<Begin>()
-    val snapshots = synchronizedList<RunSnapshot>()
-    val leases = synchronizedList<RunLease>()
-    val summaries = synchronizedList<RunSummary>()
+    val begins = concurrentList<Begin>()
+    val snapshots = concurrentList<RunSnapshot>()
+    val leases = concurrentList<RunLease>()
+    val summaries = concurrentList<RunSummary>()
 
     /** The largest number of updates of the run snapshot that ran at the same time. */
     val maxParallelUpdates = AtomicInteger()
@@ -91,15 +91,24 @@ class FakeRunRegistry(
     @Volatile
     private var lease: RunLease? = null
 
+    // A later begin and the part of an update that checks for Interrupted and stores the Run lease run one at a time.
+    private val leaseLock = Any()
+
     /** The id of the active Indexing Run: set by a begin that answers Started, and cleared by its finish. */
     @Volatile
     private var active: IndexingRunId? = null
 
-    /** A later begin of another Indexing Run of the Project at the current time of the Clock. Returns whether the run is Interrupted. */
-    fun laterBegin(): Boolean {
-        if (!checkNotNull(lease).until.isAfter(clock.instant())) interrupted = true
-        return interrupted
-    }
+    /**
+     * A later begin of another Indexing Run of the Project. The begin first runs the step `first`, which may move the Clock, and then
+     * marks the run Interrupted when the Run lease has expired at the current time of the Clock. No update of the run snapshot stores a
+     * Run lease between the step and the check. Returns whether the run is Interrupted.
+     */
+    fun laterBegin(first: () -> Unit = {}): Boolean =
+        synchronized(leaseLock) {
+            first()
+            if (!checkNotNull(lease).until.isAfter(clock.instant())) interrupted = true
+            interrupted
+        }
 
     /**
      * Runs the action once, on the thread of the update, at the start of the first update of the run snapshot that the condition
@@ -135,10 +144,12 @@ class FakeRunRegistry(
             calls += "snapshot"
             onUpdate(snapshot)
             updateHooks.filter { it.condition(snapshot) && it.fired.compareAndSet(false, true) }.forEach { it.action() }
-            if (interrupted) return RunControl.LEASE_LOST
-            snapshots += snapshot
-            leases += lease
-            this.lease = lease
+            synchronized(leaseLock) {
+                if (interrupted) return RunControl.LEASE_LOST
+                snapshots += snapshot
+                leases += lease
+                this.lease = lease
+            }
             return if (cancellationRecorded) RunControl.CANCELLATION_REQUESTED else RunControl.CONTINUE
         } finally {
             parallelUpdates.decrementAndGet()
@@ -181,6 +192,4 @@ class FakeRunRegistry(
     ) {
         val fired = AtomicBoolean()
     }
-
-    private fun <T> synchronizedList(): MutableList<T> = Collections.synchronizedList(mutableListOf())
 }

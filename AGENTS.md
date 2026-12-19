@@ -11,19 +11,12 @@ the port signatures and the contract classes. The contributors may write all cod
 folder has no code yet; `app/src/test` holds the ArchUnit test. Docs follow the writing rules of the
 skill `write-docs` ([`SKILL.md`](./.agents/skills/write-docs/SKILL.md)). Gates that are planned but not built
 are listed in [`docs/project/kickoff.md`](./docs/project/kickoff.md).
-CI is GitHub Actions: [`ci.yml`](./.github/workflows/ci.yml) runs ArchUnit and lint, then the
-unit tests per module, then the integration tests, and beside them the gitleaks secret scan of
-every commit; `commit-format.yml` checks the commit format; `branch-name.yml` checks branch names;
-`docs.yml` checks the docs of each pull
-request; `pit.yml` runs PIT on the changed classes of each pull request and on all target classes every night.
 
 ## Work here
 
 - **Build & test everything:** `mvn verify` (or `./mvnw verify`, which pins the Maven version CI uses) — the one local gate. It runs the tests, Maven
   Enforcer, JaCoCo and the ktlint format check (`mvn spotless:apply` fixes format). The
   `enforce-environment` rule fails the build below Java 25 or Maven 3.9.0.
-  `mvn -pl <module> test` for a module (add `-am` to build its upstream deps),
-  `-Dtest=Name` for one test class.
 - **Pre-commit hook:** `.githooks/pre-commit` runs gitleaks on the staged changes (the
   profile `gitleaks` of the root pom downloads the pinned binary, nothing to install), then
   spotless/ktlint on staged Kotlin files (formats, re-stages, blocks what it can't fix, and blocks
@@ -90,7 +83,4 @@ request; `pit.yml` runs PIT on the changed classes of each pull request and on a
 - **Dependency versions are latest-first.** When adding any dependency, plugin or extension
   to a `pom.xml`, check Maven Central for the latest release and use it. An older version
   is allowed only with a one-line justification in the commit body (e.g. a required
-  minimum, a known regression upstream). Renovate ([`.github/renovate.jsonc`](./.github/renovate.jsonc))
-  keeps existing versions current afterwards: every Monday before 06:00 Vienna time it opens
-  update PRs against `develop`, and automerges minor and patch updates once
-  [`ci.yml`](./.github/workflows/ci.yml) passes.
+  minimum, a known regression upstream).

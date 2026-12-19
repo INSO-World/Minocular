@@ -17,7 +17,6 @@ import at.ac.inso.busy.binocular.core.recording.domain.ListCursor
 import at.ac.inso.busy.binocular.core.vcs.domain.Blob
 import at.ac.inso.busy.binocular.core.vcs.domain.Commit
 import at.ac.inso.busy.binocular.core.vcs.domain.CommitStub
-import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
@@ -36,10 +35,10 @@ class FakeFactLog(
     private val calls: MutableList<String>,
     private val active: () -> Boolean = { true },
 ) : FactLog {
-    val appended: MutableList<FactBatch> = Collections.synchronizedList(mutableListOf())
+    val appended = concurrentList<FactBatch>()
 
     /** The Indexing Run of each stored batch, in the order of [appended]. */
-    val runIds: MutableList<IndexingRunId> = Collections.synchronizedList(mutableListOf())
+    val runIds = concurrentList<IndexingRunId>()
 
     /** Runs at the start of each append, on the thread of the append: it may wait, move the Clock or throw. */
     @Volatile

@@ -1,10 +1,6 @@
 package at.ac.inso.busy.binocular.core.indexing.application.usecase
 
-import at.ac.inso.busy.binocular.core.indexing.application.port.outbound.FakeCiSource
-import at.ac.inso.busy.binocular.core.indexing.application.port.outbound.FakeFactLog
-import at.ac.inso.busy.binocular.core.indexing.application.port.outbound.FakeItsSource
 import at.ac.inso.busy.binocular.core.indexing.application.port.outbound.FakeRunRegistry
-import at.ac.inso.busy.binocular.core.indexing.application.port.outbound.FakeVcsSource
 import at.ac.inso.busy.binocular.core.indexing.application.port.outbound.sourceId
 import at.ac.inso.busy.binocular.core.indexing.domain.ActiveWork
 import at.ac.inso.busy.binocular.core.indexing.domain.CallResult
@@ -23,25 +19,13 @@ import at.ac.inso.busy.binocular.core.indexing.domain.aBatchSequence
 import at.ac.inso.busy.binocular.core.indexing.domain.aRunLease
 import at.ac.inso.busy.binocular.core.indexing.domain.aVcsBatch
 import at.ac.inso.busy.binocular.core.indexing.domain.anItemBatch
-import at.ac.inso.busy.binocular.core.project.application.port.outbound.FakeProjectCatalog
 import at.ac.inso.busy.binocular.core.project.domain.ProjectId
-import at.ac.inso.busy.binocular.core.project.domain.Source
 import at.ac.inso.busy.binocular.core.project.domain.SourceKind
-import at.ac.inso.busy.binocular.core.project.domain.aProject
-import at.ac.inso.busy.binocular.core.project.domain.aSource
 import at.ac.inso.busy.binocular.core.recording.domain.EntityKind
 import at.ac.inso.busy.binocular.core.recording.domain.IndexingRunId
 import at.ac.inso.busy.binocular.core.vcs.domain.Blob
-import at.ac.inso.busy.binocular.core.vcs.domain.Branch
-import at.ac.inso.busy.binocular.core.vcs.domain.Commit
 import at.ac.inso.busy.binocular.core.vcs.domain.CommitStub
 import at.ac.inso.busy.binocular.core.vcs.domain.Tag
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.asExecutor
-import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource
 import java.time.Instant
@@ -54,46 +38,15 @@ import kotlin.test.assertNull
  * Cancellation and no lost Run lease stops: the sequence diagram of `indexing-run.md`, and `indexing.md`, section "Reading the
  * Sources". Each test runs the Indexing Run on a `StandardTestDispatcher` (`core/README.md`, rule 9).
  */
-@OptIn(ExperimentalCoroutinesApi::class)
 class StartIndexingRunUseCaseTest {
-    private val projectId = ProjectId("P")
-    private val runId = IndexingRunId("R7")
-    private val allKinds = SelectedSourceKinds(setOf(SourceKind.VCS, SourceKind.ITS, SourceKind.CI))
-    private val vcsOnly = SelectedSourceKinds(setOf(SourceKind.VCS))
-    private val itsOnly = SelectedSourceKinds(setOf(SourceKind.ITS))
-
-    private val webIssues = aSource("web-issues", SourceKind.ITS)
-    private val backendGit = aSource("backend-git", SourceKind.VCS)
-    private val pipelines = aSource("pipelines", SourceKind.CI)
-    private val appIssues = aSource("app-issues", SourceKind.ITS)
-
-    private val main = Branch.Key(backendGit.id, "main")
-    private val v1 = Tag.Key(backendGit.id, "v1")
-    private val commitA = Commit.Key("4b825dc642cb6eb9a060e54bf8d69288fbee4904")
-    private val commitB = Commit.Key("9fceb02d0ae598e95dc970b74767f19372d61af8")
-    private val commitC = Commit.Key("e69de29bb2d1d6434b8b29ae775ad8c2e48c5391")
-
-    // The Clock reads below the millisecond; `core` truncates every point in time to milliseconds (`core/README.md`, rule 6).
-    private val clock = MutableClock(Instant.parse("2026-12-04T10:00:00.123456Z"))
     private val startedAt = Instant.parse("2026-12-04T10:00:00.123Z")
 
-    private val calls = concurrentList<String>()
-    private val registry = FakeRunRegistry(calls, clock)
-    private val factLog = FakeFactLog(calls)
-    private val vcs = FakeVcsSource(calls)
-    private val its = FakeItsSource(calls)
-    private val ci = FakeCiSource(calls)
-
-    // The Project configuration lists the Sources in this order. The start order is backend-git, app-issues, web-issues and
-    // pipelines (`indexing.md`, section "Reading the Sources", rule 1).
-    private val catalog = FakeProjectCatalog(aProject(listOf(webIssues, backendGit, pipelines, appIssues)))
-
-    private val dispatcher = StandardTestDispatcher()
-    private val useCase = StartIndexingRunUseCase(catalog, registry, factLog, vcs, its, ci, clock, dispatcher.asExecutor())
+    // The Clock reads below the millisecond; `core` truncates every point in time to milliseconds (`core/README.md`, rule 6).
+    private val fixture = StartIndexingRunUseCaseFixture(clockStart = Instant.parse("2026-12-04T10:00:00.123456Z"))
 
     @Test
     fun `a start returns before any Source reads`() =
-        runTest(dispatcher) {
+        fixture.runTest {
             givenEachSourceHoldsOneItem()
 
             useCase.start(projectId, allKinds, RunMode.FULL, null, null)
@@ -104,7 +57,7 @@ class StartIndexingRunUseCaseTest {
     @ParameterizedTest(name = "answer {0}")
     @MethodSource("answersOfTheBegin")
     fun `a start returns the answer of the begin`(answer: RunBegin) =
-        runTest(dispatcher) {
+        fixture.runTest {
             givenEachSourceHoldsOneItem()
             registry.answer = answer
 
@@ -116,7 +69,7 @@ class StartIndexingRunUseCaseTest {
     @ParameterizedTest(name = "answer {0}")
     @MethodSource("answersThatStartNoRun")
     fun `a begin that starts no Indexing Run reads no Source`(answer: RunBegin) =
-        runTest(dispatcher) {
+        fixture.runTest {
             givenEachSourceHoldsOneItem()
             registry.answer = answer
 
@@ -127,7 +80,7 @@ class StartIndexingRunUseCaseTest {
 
     @Test
     fun `the begin receives the request and a Run lease that ends 2 min after the start`() =
-        runTest(dispatcher) {
+        fixture.runTest {
             val window = IndexWindow.Range(Instant.parse("2024-01-01T00:00:00Z"), null)
             // An answer that starts no Indexing Run, so that the test needs no Source.
             registry.answer = RunStart.AlreadyActive(ActiveWork.Run(IndexingRunId("R6")))
@@ -141,7 +94,7 @@ class StartIndexingRunUseCaseTest {
 
     @Test
     fun `a start without an Index window passes no Index window to the begin`() =
-        runTest(dispatcher) {
+        fixture.runTest {
             givenEachSourceHoldsOneItem()
 
             startAndRun(window = null)
@@ -151,7 +104,7 @@ class StartIndexingRunUseCaseTest {
 
     @Test
     fun `a start for a Project that the ProjectCatalog does not hold returns UnknownProject with the id of the Project`() =
-        runTest(dispatcher) {
+        fixture.runTest {
             val start = useCase.start(ProjectId("Q"), allKinds, RunMode.FULL, null, null)
 
             assertEquals(RunStart.UnknownProject(ProjectId("Q")), start)
@@ -159,7 +112,7 @@ class StartIndexingRunUseCaseTest {
 
     @Test
     fun `a start for a Project that the ProjectCatalog does not hold begins no Indexing Run`() =
-        runTest(dispatcher) {
+        fixture.runTest {
             useCase.start(ProjectId("Q"), allKinds, RunMode.FULL, null, null)
 
             assertEquals(emptyList(), registry.begins)
@@ -167,7 +120,9 @@ class StartIndexingRunUseCaseTest {
 
     @Test
     fun `an Indexing Run starts the Sources in the order VCS, ITS, CI, and within a Source kind in the order of the Source ids`() =
-        runTest(dispatcher) {
+        fixture.runTest {
+            // The configuration lists the Sources in another order than the start order.
+            givenProject(webIssues, backendGit, pipelines, appIssues)
             givenEachSourceHoldsOneItem()
 
             startAndRun()
@@ -177,12 +132,10 @@ class StartIndexingRunUseCaseTest {
 
     @Test
     fun `the Sources read in parallel, so a Source that starts later reads before an earlier Source ends`() =
-        runTest(dispatcher) {
+        fixture.runTest {
             givenProject(backendGit, webIssues)
-            givenOneRef()
-            vcs.walks[main] = aBatchSequence(aVcsBatch(backendGit, listOf(commitB)), aVcsBatch(backendGit, listOf(commitA)))
-            its.sequences[webIssues.id] =
-                aBatchSequence(anItemBatch(webIssues, items = listOf("#1")), anItemBatch(webIssues, items = listOf("#2")))
+            givenMainWalks(listOf(commitB, commitA))
+            givenWebIssuesHolds("#1", "#2")
 
             startAndRun()
 
@@ -193,8 +146,9 @@ class StartIndexingRunUseCaseTest {
         }
 
     @Test
-    fun `an Indexing Run reads no Source of a Source kind that the user did not select`() =
-        runTest(dispatcher) {
+    fun `an Indexing Run reads no Source of a Source kind that the start does not select`() =
+        fixture.runTest {
+            givenProject(backendGit, appIssues, webIssues, pipelines)
             givenEachSourceHoldsOneItem()
 
             startAndRun(SelectedSourceKinds(setOf(SourceKind.CI, SourceKind.VCS)))
@@ -204,7 +158,7 @@ class StartIndexingRunUseCaseTest {
 
     @Test
     fun `an Indexing Run stores each batch of a Source with its Checkpoint, under its Project and its Indexing Run`() =
-        runTest(dispatcher) {
+        fixture.runTest {
             givenProject(webIssues)
             val first = anItemBatch(webIssues, items = listOf("#1", "#2"), reachedUpTo = Instant.parse("2026-11-20T10:00:00Z"))
             val second = anItemBatch(webIssues, items = listOf("#3"), reachedUpTo = Instant.parse("2026-11-21T10:00:00Z"))
@@ -223,7 +177,7 @@ class StartIndexingRunUseCaseTest {
 
     @Test
     fun `a stored VCS batch holds the Facts, the Commit stubs and the Blobs of the batch of the Walk`() =
-        runTest(dispatcher) {
+        fixture.runTest {
             givenProject(backendGit)
             givenOneRef()
             val blob = Blob(projectId, Blob.Key("e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"), "fun main() {}".toByteArray(Charsets.UTF_8))
@@ -237,8 +191,9 @@ class StartIndexingRunUseCaseTest {
 
     @Test
     fun `a complete Walk appends the Checkpoint of its Ref after its last batch, and no batch of the Walk carries a Checkpoint`() =
-        runTest(dispatcher) {
+        fixture.runTest {
             givenProject(backendGit)
+            val v1 = Tag.Key(backendGit.id, "v1")
             vcs.refs[backendGit.id] = CallResult.Success(listOf(RefHead(main, commitB), RefHead(v1, commitC)))
             val mainBatch1 = aVcsBatch(backendGit, listOf(commitB))
             val mainBatch2 = aVcsBatch(backendGit, listOf(commitA))
@@ -261,7 +216,7 @@ class StartIndexingRunUseCaseTest {
 
     @Test
     fun `each batch of an ITS Source and of a CI Source carries the Checkpoint of the point in time that the batch reached`() =
-        runTest(dispatcher) {
+        fixture.runTest {
             givenProject(webIssues, pipelines)
             val its1 = Instant.parse("2026-11-01T08:00:00Z")
             val its2 = Instant.parse("2026-11-02T08:00:00Z")
@@ -283,9 +238,10 @@ class StartIndexingRunUseCaseTest {
         }
 
     @ParameterizedTest(name = "Index window {0}")
-    @MethodSource("indexWindows")
+    @MethodSource("at.ac.inso.busy.binocular.core.indexing.application.usecase.StartIndexingRunUseCaseFixture#indexWindows")
     fun `every read covers the Index window that the begin answers`(window: IndexWindow) =
-        runTest(dispatcher) {
+        fixture.runTest {
+            givenProject(backendGit, appIssues, webIssues, pipelines)
             // ADR 0005: the store sets the Index window of the Indexing Run in the begin, also the stored one for a start without one.
             registry.answer = RunStart.Started(runId, window)
             givenEachSourceHoldsOneItem()
@@ -297,44 +253,14 @@ class StartIndexingRunUseCaseTest {
 
     @Test
     fun `an Indexing Run closes each sequence of batches that it read to the end`() =
-        runTest(dispatcher) {
+        fixture.runTest {
+            givenProject(backendGit, appIssues, webIssues, pipelines)
             givenEachSourceHoldsOneItem()
 
             startAndRun()
 
             assertEquals(List(4) { true }, (vcs.walks.values + its.sequences.values + ci.sequences.values).map { it.closed })
         }
-
-    /** Starts an Indexing Run of Project P and runs it until no coroutine has a step left (`core/README.md`, rule 9). */
-    private fun TestScope.startAndRun(
-        kinds: SelectedSourceKinds = allKinds,
-        window: IndexWindow? = null,
-    ): RunStart {
-        val start = useCase.start(projectId, kinds, RunMode.FULL, window, null)
-        advanceUntilIdle()
-        return start
-    }
-
-    /** Configures Project P with the Sources, in the order of the arguments. */
-    private fun givenProject(vararg sources: Source) {
-        catalog.configured = listOf(aProject(sources.toList()))
-    }
-
-    private fun givenOneRef() {
-        vcs.refs[backendGit.id] = CallResult.Success(listOf(RefHead(main, commitB)))
-    }
-
-    /** Each Source of the Project answers one batch with one item. */
-    private fun givenEachSourceHoldsOneItem() {
-        givenOneRef()
-        vcs.walks[main] = aBatchSequence(aVcsBatch(backendGit, listOf(commitB)))
-        its.sequences[webIssues.id] = aBatchSequence(anItemBatch(webIssues, items = listOf("#1")))
-        its.sequences[appIssues.id] = aBatchSequence(anItemBatch(appIssues, items = listOf("#2")))
-        ci.sequences[pipelines.id] = aBatchSequence(anItemBatch(pipelines, EntityKind.PIPELINE_RUN, listOf("101")))
-    }
-
-    /** The calls that read a Source: each Walk and each read of an ITS Source or a CI Source. */
-    private fun reads() = calls.filter { it.startsWith("read ") || it.startsWith("walk ") }
 
     companion object {
         private val runOfThisTest = RunStart.Started(IndexingRunId("R7"), IndexWindow.AllHistory)
@@ -354,13 +280,5 @@ class StartIndexingRunUseCaseTest {
 
         @JvmStatic
         fun answersOfTheBegin(): List<RunBegin> = listOf(runOfThisTest) + answersThatStartNoRun()
-
-        @JvmStatic
-        fun indexWindows(): List<IndexWindow> =
-            listOf(
-                IndexWindow.AllHistory,
-                IndexWindow.Range(Instant.parse("2024-01-01T00:00:00Z"), null),
-                IndexWindow.Range(Instant.parse("2024-01-01T00:00:00Z"), Instant.parse("2025-01-01T00:00:00Z")),
-            )
     }
 }

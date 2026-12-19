@@ -1,5 +1,6 @@
 package at.ac.inso.busy.binocular.core.indexing.application.usecase
 
+import at.ac.inso.busy.binocular.core.indexing.application.port.outbound.concurrentList
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.job
@@ -8,16 +9,12 @@ import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
-import java.util.Collections
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.CoroutineContext
 
 // The test doubles that the tests of the use cases of the domain area indexing share, other than the fakes of the outbound ports.
 // The fakes of the outbound ports live in the test package `indexing.application.port.outbound`, and the builders of the test data
 // in `IndexingTestData.kt` (`engineering-practices.md`, section "How to write a test", table "Home of shared test code").
-
-/** A list that accepts calls from several threads in parallel. */
-fun <T> concurrentList(): MutableList<T> = Collections.synchronizedList(mutableListOf())
 
 /** A Clock that only the test moves forward (`core/README.md`, rule 5); each read returns the point in time of the last move. */
 class MutableClock(

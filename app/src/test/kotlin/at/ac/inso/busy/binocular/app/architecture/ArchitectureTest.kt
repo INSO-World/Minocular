@@ -21,7 +21,7 @@ class ArchitectureTest {
     private val modules: List<Module> = modulesOf(repoRoot).filter { it.dir.resolve("src/main").isDirectory() }
 
     @Test
-    fun `every module with main sources is compiled`() {
+    fun `every module with main code is compiled`() {
         val missing = modules.filterNot { it.classes.isDirectory() }.map { it.path }
 
         assertEquals(emptyList(), missing, "Compile the whole reactor first (mvn test); no target/classes in $missing")

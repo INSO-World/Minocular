@@ -8,7 +8,6 @@ import at.ac.inso.busy.binocular.core.indexing.domain.ItsCheckpoint
 import at.ac.inso.busy.binocular.core.project.domain.Source
 import at.ac.inso.busy.binocular.core.project.domain.SourceId
 import at.ac.inso.busy.binocular.core.recording.domain.IndexingRunId
-import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -22,7 +21,7 @@ class FakeItsSource(
     val sequences = ConcurrentHashMap<SourceId, FakeBatches<ItemBatch>>()
 
     /** The Index window of each read, in the order of the reads. */
-    val windows: MutableList<IndexWindow> = Collections.synchronizedList(mutableListOf())
+    val windows = concurrentList<IndexWindow>()
 
     override fun read(
         source: Source,

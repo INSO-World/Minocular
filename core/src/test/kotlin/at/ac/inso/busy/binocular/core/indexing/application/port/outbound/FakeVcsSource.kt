@@ -10,7 +10,6 @@ import at.ac.inso.busy.binocular.core.project.domain.Source
 import at.ac.inso.busy.binocular.core.project.domain.SourceId
 import at.ac.inso.busy.binocular.core.recording.domain.IndexingRunId
 import at.ac.inso.busy.binocular.core.vcs.domain.Ref
-import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -25,7 +24,7 @@ class FakeVcsSource(
     val walks = ConcurrentHashMap<Ref.Key, FakeBatches<VcsBatch>>()
 
     /** The Index window of each Walk, in the order of the Walks. */
-    val windows: MutableList<IndexWindow> = Collections.synchronizedList(mutableListOf())
+    val windows = concurrentList<IndexWindow>()
 
     override fun refs(source: Source): CallResult<List<RefHead>> {
         calls += "refs ${source.id.value}"
