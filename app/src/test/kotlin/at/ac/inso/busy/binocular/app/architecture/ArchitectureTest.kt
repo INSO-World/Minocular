@@ -7,21 +7,24 @@ import org.junit.jupiter.api.TestFactory
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.Path
+import kotlin.io.path.invariantSeparatorsPathString
 import kotlin.io.path.isDirectory
 import kotlin.io.path.readText
-import kotlin.test.assertTrue
+import kotlin.test.assertEquals
 
 /**
- * Checks the architecture rules against the compiled main classes of every Maven module.
+ * Proves the rules of core/README.md, section "Rules inside `core`", and of modules.md, section "Package names",
+ * against the compiled main classes of every Maven module.
  * The classes are read from each module's `target/classes`, so the whole reactor must be compiled first.
  */
 class ArchitectureTest {
     private val modules: List<Module> = modulesOf(repoRoot).filter { it.dir.resolve("src/main").isDirectory() }
 
     @Test
-    fun `every module with main sources is compiled`() {
+    fun `every module with main code is compiled`() {
         val missing = modules.filterNot { it.classes.isDirectory() }.map { it.path }
-        assertTrue(missing.isEmpty(), "Compile the whole reactor first (mvn test); no target/classes in $missing")
+
+        assertEquals(emptyList(), missing, "Compile the whole reactor first (mvn test); no target/classes in $missing")
     }
 
     @Test
@@ -33,12 +36,14 @@ class ArchitectureTest {
                     .filterNot { it.packageName == module.rootPackage || it.packageName.startsWith("${module.rootPackage}.") }
                     .map { "${it.name} in ${module.path}" }
             }
-        assertTrue(wrong.isEmpty(), "modules.md, \"Package names\", rule 1: $wrong")
+
+        assertEquals(emptyList(), wrong, "modules.md, \"Package names\", rule 1: $wrong")
     }
 
     @TestFactory
     fun `the rules inside core hold`(): List<DynamicTest> {
         val classes = ClassFileImporter().importPaths(modules.map { it.classes }.filter { it.isDirectory() })
+
         // shortcut: allowEmptyShould while a rule has no class to check; drop it once every rule has classes to check.
         return ArchitectureRules(ROOT, domainAreas(repoRoot)).all.map { (name, rule) ->
             DynamicTest.dynamicTest(name) { rule.allowEmptyShould(true).check(classes) }
@@ -72,7 +77,8 @@ class ArchitectureTest {
                 .findAll(dir.resolve("pom.xml").readText())
                 .flatMap { match ->
                     val child = dir.resolve(match.groupValues[1])
-                    listOf(Module(root.relativize(child).toString(), child)) + modulesOf(root, child)
+                    // invariantSeparatorsPathString: the module path uses '/' on every OS, as rootPackage expects.
+                    listOf(Module(root.relativize(child).invariantSeparatorsPathString, child)) + modulesOf(root, child)
                 }.toList()
 
         /** The domain areas of the catalog in docs/architecture/domains/README.md, the single home of the list. */

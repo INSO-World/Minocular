@@ -13,7 +13,7 @@ This file is the entry point. The rules live elsewhere and are linked, not repea
 ## Flow
 
 Start from an issue, work on a short-lived branch, open a pull request into `develop`. A pull
-request needs one approving review and a green CI run, and is squash-merged. Details:
+request needs one approving review and a green CI run. Details:
 [`docs/project/engineering-practices.md`](./docs/project/engineering-practices.md).
 
 ## Commit messages

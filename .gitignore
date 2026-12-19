@@ -101,5 +101,5 @@ buildNumber.properties
 # End of https://www.toptal.com/developers/gitignore/api/maven,intellij+all,java,kotlin
 **/.DS_Store
 
-# Symlinks into .agents/skills, created by .agents/link-skills.sh
+# Links into .agents/skills (symlinks, or junctions on Windows), created by .agents/link-skills.sh
 .claude/skills/

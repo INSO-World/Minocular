@@ -46,17 +46,19 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.yield
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Begins an Indexing Run, returns the answer of the begin, and reads the Sources of the run in coroutines on the [Executor]
@@ -67,13 +69,17 @@ import java.util.concurrent.Executor
  *
  * The run renews its Run lease once 30 s have passed since the last renewal, each time it updates the run snapshot (`CONTEXT.md`,
  * Run lease). When the answer to an update says that the Run lease is lost, the run stops, appends nothing more and finishes
- * nothing (ADR 0002, amendment "lost Run lease"). An exception ends the run as Failed, and the run throws the exception again
- * (ADR 0007, row 3). When the coroutine of the run is cancelled, the run finishes nothing (ADR 0007, amendment of 2026-12-09). When
- * one Source ends the run, every other Source stops at its next boundary between two batches.
+ * nothing (ADR 0002, amendment "lost Run lease"). When the answer to an update says that a Cancellation is recorded, the run stops,
+ * sends one last update in which each selected Source kind that holds a Source and is not done shows cancelled, and finishes as
+ * Cancelled (`indexing.md`, section "Cancellation"). When a Call outcome and a Cancellation both stop the run, the first update that
+ * records one of the two decides the end. An exception ends the run as Failed, also after a Call outcome or a Cancellation, and the
+ * run throws the exception again (ADR 0007, row 3); after a lost Run lease, the run throws the exception again and finishes nothing.
+ * When the coroutine of the run is cancelled, the run finishes nothing (ADR 0007, amendment of 2026-12-09). When one Source ends the
+ * run, every other Source stops at its next boundary between two batches.
  *
  * Not built yet: every read starts from no Checkpoint, so the run reads all history of each Source in each [RunMode]. Every Call
- * outcome ends the run as Failed, with no wait and no retry (`indexing.md`, section "Reaction to a Call outcome"). The run ignores a
- * recorded Cancellation, derives no Observed facts and rebuilds no projections.
+ * outcome ends the run as Failed, with no wait and no retry (`indexing.md`, section "Reaction to a Call outcome"). The run derives
+ * no Observed facts and rebuilds no projections.
  */
 class StartIndexingRunUseCase(
     private val projects: ProjectCatalog,
@@ -130,28 +136,29 @@ class StartIndexingRunUseCase(
         private val warnings = mutableListOf<String>()
         private val counts = mutableMapOf<SourceId, SourceCounts>()
 
-        // True once a Call outcome or a lost Run lease ends the run before every Source is read. Each Source then stops before its
-        // next call.
-        private var stopping = false
+        // The first reason to stop the run before every Source is read, set under the lock in the update of the run snapshot that
+        // records the reason. Only a lost Run lease replaces an earlier reason. Each Source then stops before its next call.
+        private var stop: Stop? = null
 
-        // True once the answer to an update of the run snapshot says that the Run lease is lost.
-        private var leaseLost = false
+        // The first exception that ended a Source; each later one is attached to it as suppressed. It stops every other Source.
+        private val sourceFailure = AtomicReference<Throwable>()
 
-        /** The outermost boundary of the run (ADR 0007, row 3): reads every Source, then finishes the run. */
+        /** The outermost boundary of the run (ADR 0007, row 3): reads every Source, then ends the run by the recorded [Stop]. */
         suspend fun run() {
             try {
                 read()
-                finish(RunEnd.COMPLETED, null)
+                end()
             } catch (lost: LeaseLost) {
                 // ADR 0002, amendment "lost Run lease": the run appends nothing more and finishes nothing.
-            } catch (failed: CallOutcomeFailure) {
-                // ADR 0007, row 2: a Call outcome is an expected outcome, so the run finishes as Failed and throws nothing.
-                finish(RunEnd.FAILED, failed.reason)
-            } catch (failure: Throwable) {
+            } catch (thrown: Throwable) {
+                // When the Executor shuts down after a port threw, the exception of the port stays the reason of the failure.
+                val failure = sourceFailure.get()?.takeUnless { it is CancellationException } ?: thrown
                 // ADR 0007, amendment of 2026-12-09: when the coroutine of the run is cancelled, the run finishes nothing, and the next
                 // begin of the Project marks the run Interrupted once its Run lease expires. A CancellationException that a port throws
                 // while the coroutine is active is a failure of row 3.
                 if (failure is CancellationException && !currentCoroutineContext().isActive) throw failure
+                // ADR 0002, amendment "lost Run lease": the run finishes nothing, also when a port threw as well.
+                if (synchronized(lock) { stop } == Stop.LeaseLost) throw failure
                 // ADR 0007, row 3: the run finishes as Failed and throws the exception again. When the finish fails as well, the run
                 // throws the first exception, and the next begin of the Project marks the run Interrupted once its Run lease expires.
                 try {
@@ -163,6 +170,38 @@ class StartIndexingRunUseCase(
             }
         }
 
+        /**
+         * Ends the run by the [Stop] that the run recorded first, or as Completed when nothing stopped the run. The run gets here only
+         * when no port threw: an exception of a port ends the run in [run], also after a [Stop] (`indexing.md`, section "Cancellation").
+         */
+        private fun end() {
+            when (val recorded = synchronized(lock) { stop }) {
+                null -> {
+                    finish(RunEnd.COMPLETED, null)
+                }
+
+                is Stop.Failed -> {
+                    // ADR 0007, row 2: a Call outcome is an expected outcome, so the run finishes as Failed and throws nothing.
+                    finish(RunEnd.FAILED, recorded.reason)
+                }
+
+                Stop.Cancellation -> {
+                    // `indexing.md`, section "Cancellation", steps 3 and 4: one last update, then the finish.
+                    updateSnapshot {
+                        order
+                            .filter { it.sources.isNotEmpty() && states[it.kind] != KindState.DONE }
+                            .forEach { states[it.kind] = KindState.CANCELLED }
+                    }
+                    finish(RunEnd.CANCELLED, null)
+                }
+
+                Stop.LeaseLost -> {
+                    // ADR 0002, amendment "lost Run lease": the run finishes nothing.
+                    Unit
+                }
+            }
+        }
+
         /** Starts one coroutine for each Source, in the start order, and waits until every Source is read or stopped. */
         private suspend fun read() {
             updateSnapshot {
@@ -170,9 +209,35 @@ class StartIndexingRunUseCase(
                     warnings += "Project ${project.id.value} holds no Source of the Source kind ${it.kind.name}"
                 }
             }
-            // `indexing.md`, section "Reading the Sources", rule 1: only the start follows the start order. The first exception of a
-            // Source cancels the other Sources, and coroutineScope throws that exception once every Source has stopped.
-            coroutineScope { order.flatMap { it.sources }.forEach { launch { read(it) } } }
+            // Records what ended each Source, also a start that the Executor rejected; only [run] catches it (ADR 0007, row 3).
+            supervisorScope {
+                order.flatMap { it.sources }.forEach { source ->
+                    async { readUntilStopped(source) }.invokeOnCompletion { it?.let(::recordFailure) }
+                }
+            }
+            // Cancels the run here when the Executor is shut down, so that it finishes nothing (ADR 0007, amendment of 2026-12-09).
+            yield()
+            sourceFailure.get()?.let { throw it }
+        }
+
+        /** Records the exception that ended the coroutine of a Source: the first one ends the run, and each later one is suppressed. */
+        private fun recordFailure(ended: Throwable) {
+            if (sourceFailure.compareAndSet(null, ended)) return
+            val first = sourceFailure.get()
+            if (first !== ended) first.addSuppressed(ended)
+        }
+
+        /**
+         * Reads one Source to its end, or until the run stops. A [RunStopped] ends here, because [stop] or [sourceFailure] holds the
+         * reason, so it hides no exception that a port throws while the Sources stop (ADR 0007, row 3). `use` attaches an exception of
+         * the close of a sequence to the [RunStopped]; that exception is an exception of a port too, so the Source throws it.
+         */
+        private suspend fun readUntilStopped(source: Source) {
+            try {
+                read(source)
+            } catch (stopped: RunStopped) {
+                stopped.suppressed.firstOrNull()?.let { throw it }
+            }
         }
 
         /** Reads one Source to its end. A Source kind is reading from the start of its first Source to the end of its last Source. */
@@ -183,6 +248,7 @@ class StartIndexingRunUseCase(
                 this.counts[source.id] = counts
                 states[source.kind] = KindState.READING
             }
+            checkNotStopping()
             when (source.kind) {
                 SourceKind.VCS -> walk(counts)
                 SourceKind.ITS -> readItems(counts, itsSource.read(source, runId, null, window)) { ItsCheckpoint(source.id, it) }
@@ -201,6 +267,7 @@ class StartIndexingRunUseCase(
         private suspend fun walk(counts: SourceCounts) {
             val source = counts.source
             for (head in vcsSource.refs(source).valueOf(source)) {
+                checkNotStopping()
                 vcsSource.walk(source, runId, head, null, window).use { batches ->
                     for (result in batches) {
                         val batch = result.valueOf(source)
@@ -256,13 +323,14 @@ class StartIndexingRunUseCase(
 
         /**
          * Stops the Source when the run stops, so that a stopped run calls no port for the Source and appends nothing more. The
-         * exception of another Source cancels the coroutine of this Source; a Call outcome and a lost Run lease set [stopping] under
-         * the lock, in the update of the run snapshot that records them.
+         * exception of another Source sets [sourceFailure]; a Call outcome, a Cancellation and a lost Run lease set [stop] under the
+         * lock, in the update of the run snapshot that records them.
          */
         private suspend fun checkNotStopping() {
             currentCoroutineContext().ensureActive()
+            if (sourceFailure.get() != null) throw RunStopped()
             synchronized(lock) {
-                if (stopping) throw CancellationException("Indexing Run ${runId.value} stops")
+                if (stop != null) throw RunStopped()
             }
         }
 
@@ -277,30 +345,40 @@ class StartIndexingRunUseCase(
 
                 is CallResult.Failure -> {
                     val reason = "Source ${source.id.value} answered with the Call outcome $outcome, which ends the Indexing Run"
-                    updateSnapshot {
-                        warnings += reason
-                        stopping = true
+                    synchronized(lock) {
+                        // Each Call outcome records a warning, except after a Cancellation or a lost Run lease (`indexing.md`).
+                        if (stop == null || stop is Stop.Failed) {
+                            updateSnapshot {
+                                warnings += reason
+                                if (stop == null) stop = Stop.Failed(reason)
+                            }
+                        }
                     }
-                    throw CallOutcomeFailure(reason)
+                    throw RunStopped()
                 }
             }
 
         // Changes the fields under the lock, renews the Run lease once 30 s have passed since the last renewal, and sends the run
-        // snapshot under the same lock. The run ignores a recorded Cancellation until `core` builds the Cancellation.
+        // snapshot under the same lock. The first answer that a Cancellation is recorded stops the run, unless a Call outcome stopped
+        // the run before (`indexing.md`, section "Cancellation"): the caller reaches [checkNotStopping] before its next call of a port
+        // for the Source. An answer that the Run lease is lost stops the run in every case, and throws.
         private fun updateSnapshot(change: () -> Unit) {
             synchronized(lock) {
-                if (leaseLost) throw LeaseLost()
+                if (stop == Stop.LeaseLost) throw LeaseLost()
                 change()
                 val now = now()
                 if (Duration.between(lease.renewedAt, now) >= RENEWAL) lease = leaseRenewedAt(now)
                 when (registry.updateSnapshot(snapshot(), lease)) {
-                    RunControl.CONTINUE, RunControl.CANCELLATION_REQUESTED -> {
+                    RunControl.CONTINUE -> {
                         Unit
                     }
 
+                    RunControl.CANCELLATION_REQUESTED -> {
+                        if (stop == null) stop = Stop.Cancellation
+                    }
+
                     RunControl.LEASE_LOST -> {
-                        leaseLost = true
-                        stopping = true
+                        stop = Stop.LeaseLost
                         throw LeaseLost()
                     }
                 }
@@ -358,13 +436,27 @@ class StartIndexingRunUseCase(
             SourceSummary.afterReading(source.id, window.takeIf { readToEnd }, items, factsByKind.toMap())
     }
 
-    /** The answer to an update of the run snapshot said that the Run lease is lost. */
-    private class LeaseLost : RuntimeException("the Run lease is lost")
+    /** Why an Indexing Run stops before every Source is read. */
+    private sealed interface Stop {
+        /** A Call outcome ends the run as Failed (ADR 0007, row 2); [reason] names the Source and the Call outcome. */
+        data class Failed(
+            val reason: String,
+        ) : Stop
 
-    /** A Call outcome ended the run as Failed (ADR 0007, row 2); [reason] names the Source and the Call outcome. */
-    private class CallOutcomeFailure(
-        val reason: String,
-    ) : RuntimeException(reason)
+        /** A recorded Cancellation ends the run as Cancelled (`indexing.md`, section "Cancellation"). */
+        data object Cancellation : Stop
+
+        /** The Run lease is lost, so the run appends nothing more and finishes nothing (ADR 0002, amendment "lost Run lease"). */
+        data object LeaseLost : Stop
+    }
+
+    /** Ends the read of one Source when the run stops. */
+    private open class RunStopped(
+        message: String = "the Indexing Run stops",
+    ) : RuntimeException(message)
+
+    /** The answer to an update of the run snapshot said that the Run lease is lost. */
+    private class LeaseLost : RunStopped("the Run lease is lost")
 
     private companion object {
         /** The Run lease ends 2 min after its renewal (`CONTEXT.md`, Run lease). */

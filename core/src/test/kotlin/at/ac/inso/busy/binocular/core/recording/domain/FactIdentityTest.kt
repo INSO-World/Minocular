@@ -10,6 +10,9 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 
+/**
+ * Proves the rules of recording.md, section "Fact identity", and invariant 10 of recording.md, section "Invariants".
+ */
 class FactIdentityTest {
     private val digest = ValueDigest(ByteArray(32) { 7 })
 
@@ -102,29 +105,27 @@ class FactIdentityTest {
     private val status = CanonicalAttribute("status")
     private val pointsAt = CanonicalAttribute("points at")
 
-    private fun fact(
-        source: SourceRef,
-        entity: EntityKey,
-        attribute: Attribute,
-        value: Value,
-        validFrom: String,
-        reportedOrObserved: ReportedOrObserved,
-        run: String,
-    ) = Fact(source, entity, attribute, value, Instant.parse(validFrom), reportedOrObserved, IndexingRunId(run))
-
     private fun reported(statementId: String) = ReportedOrObserved.Reported(ProviderStatementId(statementId))
 
     private fun inProgress(
         validFrom: String,
         statementId: String,
         run: String,
-    ) = fact(jiraS, shop123, status, Value.Text("In Progress"), validFrom, reported(statementId), run)
+    ) = aFact(jiraS, shop123, status, Value.Text("In Progress"), Instant.parse(validFrom), reported(statementId), IndexingRunId(run))
 
     private fun mainPointsAt(
         hash: String,
         validFrom: String,
         run: String,
-    ) = fact(originV, main, pointsAt, Value.Reference(TestKey(EntityKind.COMMIT, hash)), validFrom, ReportedOrObserved.Observed(), run)
+    ) = aFact(
+        originV,
+        main,
+        pointsAt,
+        Value.Reference(TestKey(EntityKind.COMMIT, hash)),
+        Instant.parse(validFrom),
+        ReportedOrObserved.Observed(),
+        IndexingRunId(run)
+    )
 
     @Test
     fun `row 1 - the fact identity of a fact holds the fields 1 to 3 and 5 to 7 and the digest of the value`() {
@@ -157,8 +158,14 @@ class FactIdentityTest {
     @Test
     fun `row 4 - two statements that set one value at one point in time yield two fact identities`() {
         val done = Value.Text("Done")
-        val automation = FactIdentity.of(fact(jiraS, shop123, status, done, "2026-11-25T09:00:00Z", reported("10050"), "R9"))
-        val alice = FactIdentity.of(fact(jiraS, shop123, status, done, "2026-11-25T09:00:00Z", reported("10051"), "R9"))
+        val automation =
+            FactIdentity.of(
+                aFact(jiraS, shop123, status, done, Instant.parse("2026-11-25T09:00:00Z"), reported("10050"), IndexingRunId("R9"))
+            )
+        val alice =
+            FactIdentity.of(
+                aFact(jiraS, shop123, status, done, Instant.parse("2026-11-25T09:00:00Z"), reported("10051"), IndexingRunId("R9"))
+            )
         assertNotEquals(automation, alice)
     }
 
@@ -204,14 +211,14 @@ class FactIdentityTest {
     fun `row 8 - one commit that two sources hold yields two fact identities that differ only in the source`() {
         fun authorEmail(source: SourceRef) =
             FactIdentity.of(
-                fact(
+                aFact(
                     source,
                     TestKey(EntityKind.COMMIT, "abc123"),
                     CanonicalAttribute("author email"),
                     Value.Text("alice@example.org"),
-                    "2026-11-02T07:00:00.000Z",
+                    Instant.parse("2026-11-02T07:00:00.000Z"),
                     reported("abc123"),
-                    "R7",
+                    IndexingRunId("R7"),
                 ),
             )
         val origin = authorEmail(originV)
@@ -231,23 +238,53 @@ class FactIdentityTest {
     }
 
     @Test
-    fun `invariant 10 - a fact with the empty text and a fact with the absent value have two fact identities`() {
+    fun `a Fact with the value "" and a Fact with ∅ have different Fact identities`() {
         val empty =
-            FactIdentity.of(
-                fact(jiraS, shop123, CanonicalAttribute("body"), Value.Text(""), "2026-11-21T09:00:00Z", reported("10060"), "R9")
+            aFact(
+                jiraS,
+                shop123,
+                CanonicalAttribute("body"),
+                Value.Text(""),
+                Instant.parse("2026-11-21T09:00:00Z"),
+                reported("10060"),
+                IndexingRunId("R9")
             )
         val absent =
-            FactIdentity.of(
-                fact(jiraS, shop123, CanonicalAttribute("body"), Value.Absent, "2026-11-21T09:00:00Z", reported("10060"), "R9")
+            aFact(
+                jiraS,
+                shop123,
+                CanonicalAttribute("body"),
+                Value.Absent,
+                Instant.parse("2026-11-21T09:00:00Z"),
+                reported("10060"),
+                IndexingRunId("R9")
             )
-        assertNotEquals(empty, absent)
+
+        assertNotEquals(FactIdentity.of(empty), FactIdentity.of(absent))
     }
 
     @Test
     fun `the fact identity does not hold whether an observed fact is a baseline fact`() {
-        val observed = fact(originV, main, pointsAt, Value.Text("x"), "2026-11-18T10:00:00Z", ReportedOrObserved.Observed(), "R7")
+        val observed =
+            aFact(
+                originV,
+                main,
+                pointsAt,
+                Value.Text("x"),
+                Instant.parse("2026-11-18T10:00:00Z"),
+                ReportedOrObserved.Observed(),
+                IndexingRunId("R7")
+            )
         val baseline =
-            fact(originV, main, pointsAt, Value.Text("x"), "2026-11-18T10:00:00Z", ReportedOrObserved.Observed(isBaseline = true), "R7")
+            aFact(
+                originV,
+                main,
+                pointsAt,
+                Value.Text("x"),
+                Instant.parse("2026-11-18T10:00:00Z"),
+                ReportedOrObserved.Observed(isBaseline = true),
+                IndexingRunId("R7")
+            )
         assertEquals(FactIdentity.of(observed), FactIdentity.of(baseline))
     }
 

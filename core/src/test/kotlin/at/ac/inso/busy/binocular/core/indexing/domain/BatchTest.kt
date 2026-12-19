@@ -11,6 +11,7 @@ import at.ac.inso.busy.binocular.core.recording.domain.ProviderStatementId
 import at.ac.inso.busy.binocular.core.recording.domain.ReportedOrObserved
 import at.ac.inso.busy.binocular.core.recording.domain.TestKey
 import at.ac.inso.busy.binocular.core.recording.domain.Value
+import at.ac.inso.busy.binocular.core.recording.domain.aFact
 import at.ac.inso.busy.binocular.core.vcs.domain.Blob
 import at.ac.inso.busy.binocular.core.vcs.domain.Branch
 import at.ac.inso.busy.binocular.core.vcs.domain.Commit
@@ -22,29 +23,19 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 
+/**
+ * Proves the rules of `FactBatch`, among them invariant 7 of project.md, section "Invariants".
+ */
 class FactBatchTest {
-    private val projectId = ProjectId("backend")
+    private val projectId = ProjectId("P")
 
     private val sourceId = SourceId("gitlab-its")
 
     private val stub = CommitStub(Commit.Key("abc123"), listOf(Commit.Key("9f2e41")))
 
-    private val blob = Blob(ProjectId("backend"), Blob.Key("9f2e41"), byteArrayOf(1, 2))
+    private val blob = Blob(projectId, Blob.Key("9f2e41"), byteArrayOf(1, 2))
 
     private val checkpoint = VcsCheckpoint(Branch.Key(SourceId("git-vcs"), "main"), Commit.Key("abc123"))
-
-    private fun aFact(
-        project: String = "backend",
-        id: String = "gitlab-its",
-    ) = Fact(
-        SourceRef(ProjectId(project), SourceId(id)),
-        TestKey(EntityKind.ISSUE, "SHOP-1"),
-        CanonicalAttribute("title"),
-        Value.Text("Old bug"),
-        Instant.parse("2024-01-01T00:00:00Z"),
-        ReportedOrObserved.Reported(ProviderStatementId("10023")),
-        IndexingRunId("R7"),
-    )
 
     @Test
     fun `a batch holds its project, its facts, its commit stubs, its blobs and its checkpoint`() {
@@ -58,13 +49,19 @@ class FactBatchTest {
 
     @Test
     fun `a batch of facts of sources of its project is accepted`() {
-        val batch = FactBatch(projectId, listOf(aFact(id = "gitlab-its"), aFact(id = "gitlab-its-2")))
+        val batch =
+            FactBatch(
+                projectId,
+                listOf(aFact(SourceRef(projectId, SourceId("backend-git"))), aFact(SourceRef(projectId, SourceId("web-issues"))))
+            )
         assertEquals(2, batch.facts.size)
     }
 
     @Test
-    fun `a batch with one fact of another project is rejected`() {
-        assertFailsWith<IllegalArgumentException> { FactBatch(projectId, listOf(aFact(), aFact(project = "frontend"))) }
+    fun `core rejects a batch with a Fact whose Source belongs to another Project than the batch`() {
+        assertFailsWith<IllegalArgumentException> {
+            FactBatch(projectId, listOf(aFact(), aFact(SourceRef(ProjectId("frontend"), SourceId("backend-git")))))
+        }
     }
 
     @Test
@@ -77,8 +74,8 @@ class FactBatchTest {
 
     @Test
     fun `a batch with two blobs of one hash is rejected, with equal or with other content`() {
-        val equal = Blob(ProjectId("backend"), Blob.Key("9f2e41"), byteArrayOf(1, 2))
-        val other = Blob(ProjectId("backend"), Blob.Key("9f2e41"), byteArrayOf(3))
+        val equal = Blob(projectId, Blob.Key("9f2e41"), byteArrayOf(1, 2))
+        val other = Blob(projectId, Blob.Key("9f2e41"), byteArrayOf(3))
         listOf(equal, other).forEach {
             assertFailsWith<IllegalArgumentException> { FactBatch(projectId, emptyList(), blobs = listOf(blob, it)) }
         }

@@ -4,11 +4,22 @@ How we work on Binocular. This file owns the working agreements. Numeric thresho
 
 ## Workflow
 
-- Short-lived branches, pull requests into `develop`, squash merge. A branch is named `feature/<issue id>`, for example `feature/42` for issue #42, or `fix/<issue id>` for a bug, or `docs/<issue id>` for a change of docs only; Renovate's branches are named `renovate/<update>`. The workflow [`branch-name.yml`](../../.github/workflows/branch-name.yml) fails a push to, or a pull request from, a branch with another name, and a pull request into `main` from a branch other than `develop`. Proposal (2026-11-26): nobody pushes to `develop` directly. Planned, not configured yet: the branch protection of `develop` on the forge.
+- Short-lived branches, pull requests into `develop`. A branch is named `feature/<issue id>`, for example `feature/42` for issue #42, or `fix/<issue id>` for a bug, or `docs/<issue id>` for a change of docs only; Renovate's branches are named `renovate/<update>`. The workflow [`branch-name.yml`](../../.github/workflows/branch-name.yml) fails a push to, or a pull request from, a branch with another name, and a pull request into `main` from a branch other than `develop`. Proposal (2026-11-26): nobody pushes to `develop` directly. Planned, not configured yet: the branch protection of `develop` on the forge.
 - `main` takes changes only through a pull request from `develop`; nobody pushes to `main` directly. Decision (Product Owner, 2026-11-24). Planned, not configured yet: the branch protection of `main` on the forge.
 - Proposal (2026-11-26): humans manage the issues on GitHub by hand: no CI job and no agent creates, edits or closes an issue. When a pull request into `develop` completes the work of an issue, the person who merges the pull request closes the issue, a sub-issue included. The text of a pull request that completes the work of an issue holds the line `Closes #<issue id>`.
 - A pull request needs one approving review and a green CI run. Planned, not created yet ([`kickoff.md`](./kickoff.md), Phase 0): `CODEOWNERS` names the owners of `core` and of the documentation.
 - Work is tracked in issues. Every change starts from an issue.
+
+## Short names
+
+Decision (BF, 2026-12-18): each marker "Proposal" and "Decision" that a contributor adds to the docs from 2026-12-18 on names the person who proposes or decides by a short name. A marker from before 2026-12-18 keeps its form. Rule 11 of the skill [`write-docs`](../../.agents/skills/write-docs/SKILL.md) owns the form of the marker. The table below is the one home of the short names. A short name is the initials of the person in capitals.
+
+| Short name | Person | Role |
+|---|---|---|
+| BF | Bastian Ferch | Contributor |
+| MG | Markus Gumpoltsberger| Contributor |
+| MiS | Michael Strasser | Contributor |
+| MaS | Manuel Stöger | Product Owner ([`vision.md`](./vision.md)) |
 
 ## Commits and pull request titles
 
@@ -60,6 +71,177 @@ CI stay the authority, and `git commit --no-verify` skips them.
 - Beside the three stages, the job `gitleaks` of [`ci.yml`](../../.github/workflows/ci.yml) scans every commit of the history for secrets with the default rules of gitleaks and fails when gitleaks reports a finding. `mvn -N -Pgitleaks validate` runs the scan of the job `gitleaks` locally. Proposal (2026-11-26): when gitleaks reports a real secret, the owner of the secret revokes the secret before anybody changes `.gitleaksignore`. `.gitleaksignore` holds one fingerprint for each finding that a human marked as a false positive or as a revoked secret.
 - Decision (Product Owner, 2026-12-02): the Parity test is a test of the Legacy mount in `driving/legacy` only; it is not an ArangoDB store adapter and not the dropped milestone M5 ([`roadmap.md`](./roadmap.md)). Each parity test sends one of the 23 GraphQL queries of `binocular-frontend-new` to the old backend and to the new backend's Legacy mount, both over one copy of the indexed data, and compares the two answers ([`CONTEXT.md`](../../CONTEXT.md), entry "Parity test"). The oracle is the GitHub-only image `ghcr.io/inso-world/binocular-database:3.12.test-data`, whose recorded state lives in [`old-backend.md`](../research/old-backend.md); the new backend never connects to ArangoDB ([`vision.md`](./vision.md), constraint C4). The tests live in `app` behind the Maven profile `parity`, and run the old backend in a Testcontainer; `mvn verify` does not run them. The rules for the accepted differences live in the file that each domain-area doc names in its section "Deviations from the Legacy backend".
 - Decision (Product Owner, 2026-12-02): the Playwright tests of the second condition of constraint C4 run in the repository `binocular-frontend-new` with a pinned Playwright version ([`vision.md`](./vision.md), constraint C4); C4 owns their pass condition. The Parity test of the backend compares the GraphQL answers of the old backend and of the Legacy mount; nothing compares rendered pixels.
+
+## How to write a test
+
+Decision (BF, 2026-12-18): The rules apply to each test that a branch adds or changes: a unit test (`*Test`), an integration test (`*IT`) and a contract suite of `core-testkit`. The section "Testing" owns the kinds of tests, the gates and the tools; the section "How to write a test" owns how a contributor writes one test.
+
+### What a test proves
+
+| Id | Rule |
+|---|---|
+| T1 | A test proves one behaviour: one rule of a doc, one row of a table of a doc, or one acceptance criterion of an issue. A behaviour with two results gets two tests. |
+| T2 | When the doc of a rule has the column "Test that proves the rule", the test carries the text of the column as its name, without the module at the start, such as `core-testkit:`, and without the full stop at the end, and the KDoc of the test class names the doc and the section. Example: invariant 1 of [`recording.md`](../architecture/domains/recording.md) becomes the test `` `appending one batch twice leaves the store with the Facts of one append` `` of the contract suite of `FactLog`. |
+| T3 | A test calls the code under test only through the public API of the code: a public function of a class in `domain/`, or the interface of a port. A contributor makes no function `internal` or public only for a test, and a test reads no field through reflection. A test may read the public signature of a class through reflection, for example the parameter types of a public constructor, and reads no field and no member that is not public. Example: `TestSourceUseCaseTest` reads the parameter types of the public constructor of `TestSourceUseCase` to prove that `TestSource` receives no `RunRegistry` and no `FactLog` ([`use-cases.md`](../architecture/use-cases.md), row "Test a Source's connection"). |
+| T4 | Each bound that a doc or a `require` of the code states gets two tests: one test at the bound and one test one step past the bound. Example: `ListQuery` accepts the page size 1 and rejects the page size 0. |
+| T5 | A test asserts what a caller of the code can observe: the return value, the exception, or the state of a fake port after the call. A test asserts the calls to a fake only when the order or the count of the calls is the rule, for example the start order VCS, ITS, CI of [`indexing.md`](../architecture/domains/indexing.md), section "Reading the Sources". |
+| T6 | A test proves no function that the Kotlin compiler generates: `equals`, `hashCode`, `toString`, `copy` and the getters of a `data class`. A test proves such a function only when the class overrides the function, for example `equals` of `TimeRange`. A test may prove `equals` and `hashCode` of the nested type `Key` of the class of an entity, because the two functions show which fields make up the key of the entity ([`domain-model.md`](../architecture/domain-model.md), section "The key of an entity inside its Project"). The name of a test of `equals` or `hashCode` of a nested type `Key` states the case of the key, for example `` `the job 501 in the CI Sources C and D gives two Pipeline Job keys` ``. The exception covers no getter, no `toString` and no `copy` of a nested type `Key`. |
+| T7 | The author sees each new test fail before the code makes the test pass, and the failure states the reason that the test name states (section "Testing", test-first). A mutant that survives PIT shows an assertion that a test lacks: the author adds the assertion, not a test that runs the mutated line without an assertion. |
+
+### Names
+
+| Id | Rule |
+|---|---|
+| T8 | The test class of the class `X` is `XTest`, in the package of `X`. When the test class grows beyond 600 lines, the author splits the test class into one class for each aspect, `X<Aspect>Test`, for example `StartIndexingRunUseCaseCancellationTest`. The number 600 is the default threshold of the rule `LargeClass` of detekt. |
+| T9 | The subclass that runs a contract suite in an adapter module is `<adapter class>ContractIT`, for example `SqlFactLogContractIT` for an adapter class `SqlFactLog`, so that failsafe runs the subclass in the phase `verify`. |
+| T10 | A test function has a name in backticks that states the condition and the result in the present tense, with the terms of [`CONTEXT.md`](../../CONTEXT.md) in their capitalisation. The name contains no "should", no "test" and no name of a function of the code. Example: `` `a TimeRange that does not end after its start is rejected` ``, not `` `testInit` `` and not `` `shouldThrowException` ``. The JVM forbids the characters `.`, `;`, `:`, `/`, `\`, `[`, `]`, `<` and `>` in a name, so a test name contains none of the nine characters. |
+| T11 | A function that builds test data is `a<Type>` or `an<Type>`, for example `aTimeRange` or `anIssue`. A test double of a port is `Fake<Port>`, for example `FakeFactLog`. A function that checks one result with more than one assertion is `assert<Result>`, for example `assertRunFinished`. |
+
+### Structure of a test
+
+| Id | Rule |
+|---|---|
+| T12 | A test has three parts in the order arrange, act, assert. One empty line separates two parts. A test has no comment `// given`, `// when` or `// then`. A test that needs no arrange part starts with the act, and a test of an exception joins the act and the assert in `assertFailsWith`. |
+| T13 | The act is one call of the code under test. When a test needs an earlier call to reach a state, the earlier call belongs to the arrange part. |
+| T14 | The body of a test holds no `if`, `when`, `for`, `while`, `forEach` and no `try`. A test that expects an exception uses `assertFailsWith<Type> { … }`. A test of two or more inputs is a parameterized test (T15). |
+| T15 | Two or more inputs with one expected result, or a table of inputs and results, are one `@ParameterizedTest` with `@CsvSource`, `@ValueSource` or `@MethodSource`. The attribute `name` of `@ParameterizedTest` shows the inputs of each case, for example `name = "from {0} until {1}"`. |
+| T16 | A test asserts with the functions of `kotlin.test`, for example `assertEquals`, `assertFailsWith` and `assertContentEquals`. The first argument of `assertEquals` is the expected value. When the class of the result has an `equals`, the test compares the whole result in one assertion instead of one assertion for each property. Exception: when a test on real threads gets a result with properties whose values differ from one run of the test to the next, the test asserts each property whose value does not differ between runs of the test, in one assertion for each property. Example: the tests of `StartIndexingRunUseCaseThreadsFailureTest` assert `end` and `failureReason` of the `RunSummary`, because the number of batches that each Source stores before the Indexing Run stops differs from run to run. A test uses JUnit directly only for what `kotlin.test` lacks, for example `@ParameterizedTest`, `@Timeout` and `@TempDir`. A new assertion library or a mocking library needs a decision of the team. |
+| T17 | The arrange part shows each value that the name or the assertion of the test depends on, and the builders of rule T19 supply every value that the test does not depend on. Example: `aListQuery(pageSize = 0)` shows that the test depends only on the page size. |
+| T18 | A test class holds its parts in the order: the KDoc of the class, the object under test and its fakes as properties, the tests, and the private helpers. The KDoc names the doc section or the class that the tests prove. A test class that uses a fixture (rule T25) holds the fixture as a property in the place of the object under test and its fakes. |
+
+### Test data and reuse
+
+| Id | Rule |
+|---|---|
+| T19 | Each type that tests build gets one builder: a top-level function `a<Type>` with a default for each parameter. Each default is a valid value in the form that a Provider sends: a point in time in UTC with `Z`, such as `2026-11-01T00:00:00Z`, or a Commit hash of 40 hexadecimal digits. |
+| T20 | Each builder and each fake has one home, which the table "Home of shared test code" below names. |
+| T21 | A builder or a fake exists once. Before a contributor writes a builder or a fake, the contributor searches the test sources for `fun a<Type>(` and `class Fake<Port>`. When a test needs a value other than the default, the test passes the value as an argument; the builder gets no second variant, such as `aClosedIssue` next to `anIssue`. |
+| T22 | A helper hides the values that the test does not depend on. A helper never hides a value that the test asserts, and never hides an assertion that the test name states. A test may repeat a line of a neighbouring test when the line shows the reader the case (DAMP before DRY). A contributor extracts an arrange step into a helper when three or more tests repeat the step without a difference that the tests depend on. |
+| T23 | No module depends on the test classes of another module: no module uses a `test-jar`. Test code that two modules share goes in `core-testkit` ([`modules.md`](../architecture/modules.md), section "app and the tests"). |
+| T24 | A test double of a port is a hand-written fake: a class that implements the port in memory and behaves as [`ports.md`](../architecture/ports.md) requires of the port. A fake records the calls only for an assertion that rule T5 allows. Undecided: whether each fake of `core` must pass the contract suite of its port; `core` cannot run the suites of `core-testkit` in its tests, because `core-testkit` depends on `core`. The first contract suite that holds a test settles the question. |
+| T25 | Test classes share code through top-level functions and fakes, not through inheritance. Only a contract suite is an abstract class that a test class extends ([`core-testkit/README.md`](../../core-testkit/README.md), section "Build and test"). Two or more test classes of one class `X` may also share a fixture. A fixture is a class `<X>Fixture` that holds the object under test, its fakes, and the values and the steps that the test classes of `X` share, for example `StartIndexingRunUseCaseFixture`. Each test class holds one fixture as a private property, so JUnit creates a new fixture for each test (rule T27). A test whose body is one coroutine brings the fixture into scope with `fixture.runTest { … }` (rule T33), and every other test brings the fixture into scope with `with(fixture) { … }`. A step that only one test class needs is a private extension function of the fixture in the test class that needs the step. |
+| T26 | Test data holds no personal data and no access token (point P8). A recorded answer of a Provider follows point I2 and lives in `src/test/resources`, in the folder of the package of the test that reads the answer. |
+
+Home of shared test code:
+
+| Users of the builder or the fake | Home |
+|---|---|
+| One test class | A private function or a private class of the test class. |
+| Two or more test classes of `core`, for a builder of a type of one domain area | The file `<DomainArea>TestData.kt` in the test package `<domain area>.domain`, for example `core/src/test/kotlin/at/ac/inso/busy/binocular/core/recording/domain/RecordingTestData.kt`. |
+| Two or more test classes of `core`, for a fake of an outbound port | The file `Fake<Port>.kt` in the test package `<domain area>.application.port.outbound` of the domain area that defines the port, for example `core/src/test/kotlin/at/ac/inso/busy/binocular/core/indexing/application/port/outbound/FakeFactLog.kt`. |
+| Two or more test classes of one module other than `core` | The file `<Module>TestData.kt` for the builders and one file `Fake<Port>.kt` for each fake, in the longest package name that each of the test classes starts with. |
+| Two or more test classes of one class `X`, for the object under test, its fakes, and the values and the steps that the test classes share | The file `<X>Fixture.kt` in the test package of `X` (rule T25), for example `core/src/test/kotlin/at/ac/inso/busy/binocular/core/indexing/application/usecase/StartIndexingRunUseCaseFixture.kt`. The file `<X>Fixture.kt` holds the class `<X>Fixture`, and each class and each top-level function that the class `<X>Fixture` and the test classes of `X` share, for example the class `TestThreads`. |
+| Two or more modules | `core-testkit` ([`core-testkit/README.md`](../../core-testkit/README.md), section "Where the code goes"). |
+
+### Isolation and determinism
+
+| Id | Rule |
+|---|---|
+| T27 | Each test passes alone, in any order, and when JUnit runs test classes in parallel. No test reads a value that a different test wrote. JUnit creates a new instance of the test class for each test, so each property of the class starts fresh for each test. A test class has no mutable `companion object`, no `@TestInstance(PER_CLASS)`, and no `@BeforeEach` that a property initializer can replace. |
+| T28 | A test reads the time only from a `Clock` that the test controls, and runs coroutines as [`core/README.md`](../../core/README.md), section "Rules inside `core`", rules 5 and 9, require. A test calls no `Thread.sleep`, no `Instant.now()`, no `Random` and no `UUID.randomUUID()`. A test on real threads waits for a condition with a timeout and carries `@Timeout(60)`, so that a deadlock fails the test after 60 seconds and does not block CI. A test on real threads fails on each exception that reaches an uncaught-exception handler and that the test does not throw on purpose, also when the code under test attaches the exception to another exception as suppressed. A check that fails inside a fake throws into the code under test, so a test that ignores the uncaught exceptions and asserts that something does not happen passes without its case. Example: `runToEnd` of `StartIndexingRunUseCaseFixture` fails on each such exception, and a step marks each exception that the step throws on purpose with `onPurpose`. |
+| T29 | A test passes on Windows, macOS and Linux. A test builds each path with `java.nio.file.Path`, writes files only into a folder of `@TempDir`, and depends on no default of the machine: no default locale, no default time zone, no default charset and no default line separator. |
+| T30 | A unit test (`*Test`) opens no network connection, no database and no file outside `@TempDir`. An integration test (`*IT`) uses the real technology of the adapter (section "Testing"). No test that CI runs calls a live Provider (point I2). The ArchUnit tests of `app`, `ArchitectureTest` and `ArchitectureRulesTest`, may read three kinds of files of the repository outside `@TempDir`: the `pom.xml` files, `docs/architecture/domains/README.md` and the compiled classes in the folder `target/` of each module. The ArchUnit tests of `app` write no file. |
+| T31 | A test that fails at least once without a change of the code is flaky. The contributor who sees the failure opens an issue of the type bug with the log of the failure. Nobody adds a retry of a failed test, for example the option `rerunFailingTestsCount` of surefire, and nobody disables the flaky test (point P6). |
+
+### Style
+
+| Id | Rule |
+|---|---|
+| T32 | A comment in a test says why a value matters, never what the next line does. Example: `// 0.1 ms and 0.9 ms truncate to one millisecond, so the range ends at its start.` |
+| T33 | A test whose body is one coroutine has an expression body: `` fun `…`() = runTest { … } ``. With a fixture of rule T25, the expression body is `` fun `…`() = fixture.runTest { … } ``. |
+
+### Example
+
+The class `TimeRange` of `core` rejects a range that does not end after its start, and truncates each end to milliseconds. The three files below show the rules T4, T10, T12, T15, T17, T19 and T32. On 2026-12-18, ktlint accepted the three files, and the 7 tests passed against `core`.
+
+```kotlin
+// core/src/test/kotlin/at/ac/inso/busy/binocular/core/recording/domain/RecordingTestData.kt
+package at.ac.inso.busy.binocular.core.recording.domain
+
+import at.ac.inso.busy.binocular.core.project.domain.ProjectId
+import java.time.Instant
+
+fun aTimeRange(
+    from: Instant = Instant.parse("2026-11-01T00:00:00Z"),
+    until: Instant = Instant.parse("2026-12-01T00:00:00Z"),
+) = TimeRange(from, until)
+
+fun aListQuery(
+    projectId: ProjectId = ProjectId("binocular"),
+    entityKind: EntityKind = EntityKind.ISSUE,
+    timeRange: TimeRange = aTimeRange(),
+    pageSize: Int = 100,
+) = ListQuery(projectId, entityKind, timeRange, pageSize)
+```
+
+```kotlin
+// core/src/test/kotlin/at/ac/inso/busy/binocular/core/recording/domain/TimeRangeTest.kt
+package at.ac.inso.busy.binocular.core.recording.domain
+
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
+import java.time.Instant
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+
+/** Proves the class `TimeRange`: the half-open range [from, until) of its KDoc, with each end truncated to milliseconds. */
+class TimeRangeTest {
+    @Test
+    fun `a TimeRange truncates its start to milliseconds`() {
+        val range = aTimeRange(from = Instant.parse("2026-11-02T07:00:00.123456Z"))
+
+        assertEquals(Instant.parse("2026-11-02T07:00:00.123Z"), range.from)
+    }
+
+    @Test
+    fun `a TimeRange that ends 1 ms after its start is accepted`() {
+        val from = Instant.parse("2026-11-02T07:00:00Z")
+
+        val range = TimeRange(from, from.plusMillis(1))
+
+        assertEquals(Instant.parse("2026-11-02T07:00:00.001Z"), range.until)
+    }
+
+    @ParameterizedTest(name = "from {0} until {1}")
+    @CsvSource(
+        "2026-11-02T07:00:00Z,      2026-11-02T07:00:00Z",
+        // 0.1 ms and 0.9 ms truncate to one millisecond, so the range ends at its start.
+        "2026-11-02T07:00:00.0001Z, 2026-11-02T07:00:00.0009Z",
+        "2026-11-02T07:00:00.001Z,  2026-11-02T07:00:00Z",
+    )
+    fun `a TimeRange that does not end after its start is rejected`(
+        from: Instant,
+        until: Instant,
+    ) {
+        assertFailsWith<IllegalArgumentException> { TimeRange(from, until) }
+    }
+}
+```
+
+```kotlin
+// core/src/test/kotlin/at/ac/inso/busy/binocular/core/recording/domain/ListQueryTest.kt
+package at.ac.inso.busy.binocular.core.recording.domain
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+
+/** Proves the `require` of the class `ListQuery`: a page holds at least one key. */
+class ListQueryTest {
+    @Test
+    fun `a ListQuery with a page size of 1 is accepted`() {
+        val query = aListQuery(pageSize = 1)
+
+        assertEquals(1, query.pageSize)
+    }
+
+    @Test
+    fun `a ListQuery with a page size of 0 is rejected`() {
+        assertFailsWith<IllegalArgumentException> { aListQuery(pageSize = 0) }
+    }
+}
+```
 
 ## Architecture rules
 
