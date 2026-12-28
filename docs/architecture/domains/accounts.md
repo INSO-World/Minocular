@@ -22,7 +22,7 @@ Undecided: whether the Pseudonym of a git Account stays the same when a later Au
 
 ## Web URL of an Account
 
-Proposal (LEG-2, [ADR 0011](../../adr/0011-canonical-attribute-names-for-the-missing-fields.md)): an Account gets the Canonical attribute `web URL`, the link to the profile of the Account on its Provider instance. A git Account has no `web URL`, because git states no profile page. GitHub states the user's own `html_url`, and GitLab states the user's own `web_url`. This section is UNVERIFIED until the contributors of `core`, `gix`, GitHub and GitLab approve the name.
+Proposal (LEG-2, [ADR 0011](../../adr/0011-canonical-attribute-names-for-the-missing-fields.md)): an Account gets the Canonical attribute `web URL`, the link to the profile of the Account on its Provider instance, with the value type `Text` ([ADR 0011](../../adr/0011-canonical-attribute-names-for-the-missing-fields.md), rule 5; [`recording.md`](recording.md), section "Encoding a value for its digest"). A git Account has no `web URL`, because git states no profile page. GitHub states the user's own `html_url`, and GitLab states the user's own `web_url`. This section is UNVERIFIED until the contributors of `core`, `gix`, GitHub and GitLab approve the name.
 
 Not included (LEG-2): reading the `web URL` of an Account from a Provider, and the mapping to the old GraphQL fields of the Legacy mount.
 

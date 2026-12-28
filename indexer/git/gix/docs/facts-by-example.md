@@ -36,7 +36,7 @@ The run R7 stores the Facts below, among others. Each row shows the eight fields
 | V | Commit `abc123` | author date | `2026-11-19T14:00:00.000Z` | 2026-11-19T14:00:00.000Z | Reported | `abc123` | R7 |
 | V | Commit `abc123` | author UTC offset | `+01:00` | 2026-11-19T14:00:00.000Z | Reported | `abc123` | R7 |
 | V | Ref `main` | points at | Commit `abc123` | 2026-11-20T10:00Z | Observed | none | R7 |
-| V | Commit `abc123` | web URL | `https://github.com/INSO-World/Binocular/commit/abc123` | 2026-11-20T10:00Z | Observed | none | R7 |
+| V | Commit `abc123` | web URL | `https://github.com/INSO-World/Binocular/commit/abc123` | 2026-11-19T14:00:00.000Z | Observed | none | R7 |
 
 The Commit has four more Facts for the committer: the name, the email, the date and the UTC offset. The File changes of the Commit have Facts too ([`vcs.md`](../../../../docs/architecture/domains/vcs.md), section "Commit, File, File change and Blob").
 
