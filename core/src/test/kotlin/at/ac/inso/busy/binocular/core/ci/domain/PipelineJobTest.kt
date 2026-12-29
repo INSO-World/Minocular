@@ -3,6 +3,7 @@ package at.ac.inso.busy.binocular.core.ci.domain
 import at.ac.inso.busy.binocular.core.project.domain.Iid
 import at.ac.inso.busy.binocular.core.project.domain.ProjectId
 import at.ac.inso.busy.binocular.core.project.domain.SourceId
+import at.ac.inso.busy.binocular.core.recording.domain.CanonicalAttribute
 import at.ac.inso.busy.binocular.core.recording.domain.EntityKind
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -71,5 +72,12 @@ class PipelineJobTest {
         assertEquals("build", job.name)
         assertEquals("success", job.status)
         assertEquals(run, job.partOf)
+    }
+
+    @Test
+    fun `the constants of LEG-2 name the exact spelling of the missing attributes`() {
+        assertEquals(CanonicalAttribute("stage"), PipelineJob.STAGE)
+        assertEquals(CanonicalAttribute("created time"), PipelineJob.CREATED_TIME)
+        assertEquals(CanonicalAttribute("finished time"), PipelineJob.FINISHED_TIME)
     }
 }

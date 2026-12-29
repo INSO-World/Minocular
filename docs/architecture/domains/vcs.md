@@ -56,6 +56,12 @@ Decision (Product Owner, 2026-11-20): an ITS Source that states a Commit, such a
 
 Rejected: a Link from `#215` to an External reference until V holds the Commit, because a merge would need a second Link to the Commit, and a squash merge would leave `#215` pointing outside the Project for ever.
 
+## Web URL of a Commit and a File
+
+Proposal (LEG-2, [ADR 0011](../../adr/0011-canonical-attribute-names-for-the-missing-fields.md)): a Commit and a File each get the Canonical attribute `web URL`, with the value type `Text` ([ADR 0011](../../adr/0011-canonical-attribute-names-for-the-missing-fields.md), rule 5; [`recording.md`](recording.md), section "Encoding a value for its digest"). Git stores no web URL in its objects; for a VCS Source, `core` templates the `web URL` from the web URL of the VCS Source and the hash of the Commit or the path of the File (whereas GitHub states `commit.html_url` and GitLab states `commit.web_url`). For a File, the `web URL` templates the path with the Project's default branch ([`project.md`](project.md)), matching the active branch of the old backend ([`old-backend.md`](../../research/old-backend.md), §4.3). Example: the VCS Source V has the web URL `https://github.com/INSO-World/Binocular` and default branch `develop`; the Commit `abc123` of V has the `web URL` `https://github.com/INSO-World/Binocular/commit/abc123`, and the File `src/Main.kt` of V has the `web URL` `https://github.com/INSO-World/Binocular/blob/develop/src/Main.kt`. This section is UNVERIFIED until the contributors of `core`, `gix`, GitHub and GitLab approve the name.
+
+Not included (LEG-2): reading the web URL of a Source from a Provider, and the mapping to the old GraphQL fields of the Legacy mount.
+
 Decision (Product Owner, 2026-12-02): v1.0 detects no squash commit and restores no link from a squash commit to the Commits it replaced. `core` records the squash commit `e5f6a7` as an ordinary Commit and leaves the replaced Commits, such as `9a8b7c`, as the ITS Source stated them. The first use case that needs the detection opens the work; until then the detection is no part of any release.
 
 ## Deviations from the Legacy backend

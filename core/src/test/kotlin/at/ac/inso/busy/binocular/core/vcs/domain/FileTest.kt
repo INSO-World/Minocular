@@ -3,6 +3,7 @@ package at.ac.inso.busy.binocular.core.vcs.domain
 import at.ac.inso.busy.binocular.core.project.domain.Iid
 import at.ac.inso.busy.binocular.core.project.domain.ProjectId
 import at.ac.inso.busy.binocular.core.project.domain.SourceId
+import at.ac.inso.busy.binocular.core.recording.domain.CanonicalAttribute
 import at.ac.inso.busy.binocular.core.recording.domain.EntityKind
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -48,5 +49,10 @@ class FileTest {
         assertEquals(Iid.of(project), file.iid.project)
         assertEquals(app, file.key)
         assertEquals(setOf(main), file.renamedTo)
+    }
+
+    @Test
+    fun `the constant of LEG-2 names the exact spelling of the missing attribute`() {
+        assertEquals(CanonicalAttribute("web URL"), File.WEB_URL)
     }
 }

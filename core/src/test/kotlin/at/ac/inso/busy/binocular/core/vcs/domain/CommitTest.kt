@@ -3,6 +3,7 @@ package at.ac.inso.busy.binocular.core.vcs.domain
 import at.ac.inso.busy.binocular.core.accounts.domain.Account
 import at.ac.inso.busy.binocular.core.project.domain.Iid
 import at.ac.inso.busy.binocular.core.project.domain.ProjectId
+import at.ac.inso.busy.binocular.core.recording.domain.CanonicalAttribute
 import at.ac.inso.busy.binocular.core.recording.domain.EntityKind
 import java.time.Instant
 import java.time.ZoneOffset
@@ -71,10 +72,23 @@ class CommitTest {
         assertEquals(commit.iid, commit.copy(message = "fixes #13").iid)
         assertEquals(Commit.Key("abc123"), commit.key)
         assertEquals("fixes #12", commit.message)
+        assertEquals("Alice", commit.authorName)
+        assertEquals("Alice@Example.org", commit.authorEmail)
+        assertEquals(Instant.parse("2026-11-19T14:00:00.000Z"), commit.authorDate)
+        assertEquals(ZoneOffset.ofHours(1), commit.authorUtcOffset)
+        assertEquals("Alice", commit.committerName)
+        assertEquals("Alice@Example.org", commit.committerEmail)
+        assertEquals(Instant.parse("2026-11-19T14:00:00.000Z"), commit.committerDate)
+        assertEquals(ZoneOffset.ofHours(1), commit.committerUtcOffset)
         assertEquals(listOf(Commit.Key("9a8b7c")), commit.parents)
         assertEquals(Account.Key.git("Alice", "alice@example.org"), commit.author)
         assertEquals(null, commit.copy(authorDate = null).authorDate)
         assertFailsWith<IllegalArgumentException> { commit.copy(authorDate = commit.authorDate?.plusNanos(1)) }
         assertFailsWith<IllegalArgumentException> { commit.copy(committerDate = commit.committerDate?.plusNanos(1)) }
+    }
+
+    @Test
+    fun `the constant of LEG-2 names the exact spelling of the missing attribute`() {
+        assertEquals(CanonicalAttribute("web URL"), Commit.WEB_URL)
     }
 }

@@ -2,6 +2,7 @@ package at.ac.inso.busy.binocular.core.ci.domain
 
 import at.ac.inso.busy.binocular.core.project.domain.ProjectId
 import at.ac.inso.busy.binocular.core.project.domain.SourceId
+import at.ac.inso.busy.binocular.core.recording.domain.CanonicalAttribute
 import at.ac.inso.busy.binocular.core.recording.domain.Entity
 import at.ac.inso.busy.binocular.core.recording.domain.EntityKey
 import at.ac.inso.busy.binocular.core.recording.domain.EntityKind
@@ -31,5 +32,11 @@ data class PipelineJob(
         override val kind: EntityKind get() = EntityKind.PIPELINE_JOB
 
         override val canonicalParts: List<String> get() = listOf(sourceId.value, providerId)
+    }
+
+    companion object {
+        val STAGE = CanonicalAttribute("stage")
+        val CREATED_TIME = CanonicalAttribute("created time")
+        val FINISHED_TIME = CanonicalAttribute("finished time")
     }
 }
