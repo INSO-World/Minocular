@@ -63,10 +63,14 @@ class NoteTest {
     @Test
     fun `a system note on an issue holds its body, its author and its issue`() {
         val note = note(Issue.Key(gitlab, "#12"), null)
+        assertEquals(ProjectId("P"), note.project)
+        assertEquals(Note.Key(gitlab, "9101"), note.key)
         assertEquals("added ~bug label", note.body)
         assertEquals(true, note.system)
+        assertEquals(true, note.present)
         assertEquals(bob, note.author)
         assertEquals(Issue.Key(gitlab, "#12"), note.onIssue)
+        assertEquals(null, note.onChangeRequest)
     }
 
     @Test

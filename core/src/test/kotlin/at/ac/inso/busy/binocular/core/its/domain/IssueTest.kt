@@ -63,15 +63,25 @@ class IssueTest {
                 assignees = setOf(alice),
                 labels = setOf(Label.Key(source, "ui")),
                 milestones = setOf(Milestone.Key(source, "311")),
-                sprints = emptySet(),
+                sprints = setOf(Sprint.Key(source, "42")),
                 externalReferences = setOf(ExternalReference.Key("https://jira.example.org/browse/SHOP-123")),
             )
         assertEquals(Iid.of(project), issue.iid.project)
         assertEquals("1c1b1bdd-a0ac-82fc-9b70-501f9d7d5725", issue.iid.value.toString())
+        assertEquals(Issue.Key(source, "#12"), issue.key)
         assertEquals("#12", issue.key.number)
+        assertEquals("Login fails", issue.title)
+        assertEquals(null, issue.body)
+        assertEquals("open", issue.state)
         assertEquals(StatusCategory.TO_DO, issue.statusCategory)
-        assertEquals(setOf(Label.Key(source, "ui")), issue.labels)
+        assertEquals(true, issue.present)
+        assertEquals(false, issue.copy(present = false).present)
         assertEquals(alice, issue.author)
+        assertEquals(setOf(alice), issue.assignees)
+        assertEquals(setOf(Label.Key(source, "ui")), issue.labels)
+        assertEquals(setOf(Milestone.Key(source, "311")), issue.milestones)
+        assertEquals(setOf(Sprint.Key(source, "42")), issue.sprints)
+        assertEquals(setOf(ExternalReference.Key("https://jira.example.org/browse/SHOP-123")), issue.externalReferences)
     }
 
     @Test
